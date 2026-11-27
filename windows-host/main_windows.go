@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"image"
 	"runtime"
 	"sync"
 	"sync/atomic"
@@ -113,6 +114,8 @@ func stream(ctx context.Context, r *relay) error {
 	pace := newPacer()
 	screen := newCapturer()
 	defer screen.close()
+	defer screen.releaseDX()
+	gdiStill, dxPathOn = 0, false
 	screen.limit(pace.prof.maxW, pace.prof.maxH)
 	frame, w, h, rects, err := screen.grab()
 	if err != nil {
@@ -285,9 +288,6 @@ func stream(ctx context.Context, r *relay) error {
 		if time.Now().After(deadline) {
 			return errors.New("the 30-minute session limit was reached")
 		}
-		if !onDefaultDesktop() {
-			return errors.New("Windows switched to a locked or protected desktop")
-		}
 		started := time.Now()
 		if rects != nil {
 			lastChange = started
@@ -403,7 +403,10 @@ func stream(ctx context.Context, r *relay) error {
 		if ctx.Err() != nil {
 			return fail(ctx.Err())
 		}
-		if !onDefaultDesktop() || !sameScreen(w, h) {
+		if !desktopAllowed() {
+			return errors.New("Windows switched to a locked or protected desktop")
+		}
+		if !sameScreen(w, h) {
 			return errors.New("Windows desktop or display configuration changed")
 		}
 		// Older relays ignore frames closer than 100 ms apart.
@@ -437,11 +440,77 @@ func stream(ctx context.Context, r *relay) error {
 			case <-t.C:
 			}
 		}
-		frame, _, _, rects, err = screen.grab()
+		frame, _, _, rects, err = grabTracked(screen)
 		if err != nil {
 			return err
 		}
 	}
+}
+
+// The stream normally reads the screen through a GDI DC. Fullscreen and
+// exam-lockdown apps can stop that DC from showing new content while the
+// desktop itself keeps compositing; when GDI reports no changes for a few
+// frames in a row we switch to reading the composited desktop through
+// Direct3D9 so the video keeps flowing, and switch back as soon as GDI sees
+// motion again.
+const gdiQuietFrames = 4
+
+var (
+	gdiStill   int
+	dxPathOn   bool
+	lastFrames []*image.RGBA // keep D3D scratch alive across grabs
+)
+
+// captureSource abstracts the two screen-capture paths so the switch-over logic
+// in grabTracked can be unit-tested without a real Windows desktop.
+type captureSource interface {
+	grab() (*image.RGBA, int, int, []image.Rectangle, error)
+	grabDX() (*image.RGBA, int, int, []image.Rectangle, error)
+}
+
+// captureMethod reports the active screen-capture path for telemetry.
+func captureMethod() string {
+	if dxPathOn {
+		return "d3d9"
+	}
+	return "gdi"
+}
+
+func grabTracked(screen captureSource) (*image.RGBA, int, int, []image.Rectangle, error) {
+	keep := func(img *image.RGBA, rects []image.Rectangle) {
+		lastFrames = lastFrames[:0]
+		if img != nil {
+			lastFrames = append(lastFrames, img)
+		}
+		_ = rects
+	}
+	if !dxPathOn {
+		frame, w, h, rects, err := screen.grab()
+		if err != nil {
+			return nil, 0, 0, nil, err
+		}
+		keep(frame, rects)
+		if rects == nil {
+			gdiStill++
+		} else {
+			gdiStill = 0
+		}
+		if gdiStill >= gdiQuietFrames {
+			dxPathOn = true // tried on the next grab; reset if it fails
+		}
+		return frame, w, h, rects, nil
+	}
+	frame, w, h, rects, err := screen.grabDX()
+	if err != nil {
+		// D3D unavailable: stay on the GDI path instead of ending the session.
+		dxPathOn, gdiStill = false, 0
+		return screen.grab()
+	}
+	keep(frame, rects)
+	if rects != nil {
+		gdiStill = 0
+	}
+	return frame, w, h, rects, nil
 }
 
 // retryFor is how long the PC keeps trying through network hiccups before
@@ -575,7 +644,7 @@ func unattendedRound(parent context.Context, origin, key, name, license, ra, lin
 		}
 	}
 	call := func(until time.Time) error {
-		if err := r.postJSON(parent, "call", map[string]string{"name": name}, nil); err != nil {
+		if err := r.postJSONWith(parent, "call", map[string]string{"name": name}, map[string]string{"X-Msfwr-Capture": captureMethod()}, nil); err != nil {
 			// A relay that answers but rejects the request (an older build
 			// without Initiate, or the session is no longer waiting) is not
 			// a network failure: say so and keep the registration.

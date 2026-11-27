@@ -644,6 +644,15 @@ export const ApproveMsfwrResponse = zod.void()
 /**
  * Host heartbeat; optional screen update once approved. image/jpeg is a whole-screen keyframe. application/x-msfwr-frames is a list of updates, each a kind byte (0 keyframe, 1 patch), x and y (uint16), a uint32 length and a JPEG, big-endian. With X-Msfwr-Events 1 the host reads input from /msfwr/events, so the reply leaves it out. The reply's patches flag says the relay takes patches; key asks for a keyframe.
  */
+
+
+
+export const TickMsfwrHeader = zod.object({
+  "X-Msfwr-Seq": zod.int().min(1).optional().describe('Optional request sequence number so the relay can reorder out-of-order heartbeats.'),
+  "X-Msfwr-Events": zod.enum(['1']).optional().describe('Set to 1 when the host is reading input from /msfwr/events instead of the reply.'),
+  "X-Msfwr-Capture": zod.enum(['gdi', 'd3d9']).optional().describe('The screen-capture path the host used for this tick (gdi or d3d9).')
+})
+
 export const tickMsfwrResponseInputItemXMin = 0;
 export const tickMsfwrResponseInputItemXMax = 1;
 

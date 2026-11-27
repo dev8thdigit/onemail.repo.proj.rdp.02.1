@@ -53,6 +53,7 @@ export type SessionMode = 'attended' | 'unattended' | 'link';
 export type SessionRecord = {
   id: string; accountId: string | null; raId: string; pcName: string; mode: SessionMode;
   operator: string; startedAt: number; endedAt: number; durationMs: number; viewers: number;
+  capture?: 'gdi' | 'd3d9' | null;
 };
 
 // --- API helper (cookie session, same origin) ---
@@ -74,6 +75,12 @@ const dateFmt = (ms: number | null | undefined) =>
   ms ? new Date(ms).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' }) : '—';
 const INTERVAL_LABEL: Record<Interval, string> = { monthly: 'Monthly', quarterly: 'Quarterly', annual: 'Annual' };
 const MODE_LABEL: Record<SessionMode, string> = { attended: 'Attended', unattended: 'Unattended', link: 'Remote URL' };
+const CAPTURE_LABEL: Record<'gdi' | 'd3d9', string> = { gdi: 'GDI', d3d9: 'D3D9' };
+const captureBadge = (capture: 'gdi' | 'd3d9' | null | undefined) => {
+  if (!capture) return <span className="text-muted-foreground">—</span>;
+  const accent = capture === 'd3d9' ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-900/30 dark:text-emerald-400' : 'bg-muted text-muted-foreground';
+  return <span className={`rounded-full px-2 py-0.5 text-[11px] font-semibold ${accent}`}>{CAPTURE_LABEL[capture]}</span>;
+};
 const dateTimeFmt = (ms: number) =>
   new Date(ms).toLocaleString('en-IN', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' });
 function fmtDuration(ms: number) {
@@ -743,17 +750,19 @@ export function SessionHistoryPanel({ onError }: { onError: (msg: string | null)
       </button>}>
       {list.length === 0 ? <Empty text="No sessions recorded yet. Each session that goes live is logged here with its duration when it ends, and counts against the company's quota." /> : (
         <div className="-mx-1 overflow-x-auto">
-          <table className="w-full min-w-[760px] text-left text-sm">
+          <table className="w-full min-w-[860px] text-left text-sm">
             <thead><tr className="text-xs text-muted-foreground">
               <th className="px-1 py-2 font-semibold">PC / company</th><th className="px-1 py-2 font-semibold">Mode</th>
-              <th className="px-1 py-2 font-semibold">Operator</th><th className="px-1 py-2 font-semibold">Started</th>
-              <th className="px-1 py-2 font-semibold">Duration</th><th className="px-1 py-2 font-semibold">Viewers</th>
+              <th className="px-1 py-2 font-semibold">Capture</th><th className="px-1 py-2 font-semibold">Operator</th>
+              <th className="px-1 py-2 font-semibold">Started</th><th className="px-1 py-2 font-semibold">Duration</th>
+              <th className="px-1 py-2 font-semibold">Viewers</th>
             </tr></thead>
             <tbody className="divide-y divide-foreground/8">
               {list.map((r) => (
                 <tr key={r.id} data-testid={`session-${r.id}`}>
                   <td className="px-1 py-2.5"><p className="font-semibold">{r.pcName || 'Windows PC'}</p><p className="text-xs text-muted-foreground">{companyName(r)}</p></td>
                   <td className="px-1 py-2.5"><span className="rounded-full bg-muted px-2 py-0.5 text-[11px] font-semibold text-muted-foreground">{MODE_LABEL[r.mode]}</span></td>
+                  <td className="px-1 py-2.5" data-testid={`session-capture-${r.id}`}>{captureBadge(r.capture)}</td>
                   <td className="px-1 py-2.5">{r.operator || <span className="text-muted-foreground">—</span>}</td>
                   <td className="px-1 py-2.5 text-xs text-muted-foreground">{dateTimeFmt(r.startedAt)}</td>
                   <td className="px-1 py-2.5 font-semibold">{fmtDuration(r.durationMs)}</td>

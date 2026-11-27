@@ -66,6 +66,7 @@ export const store = createMsfwrStore(Date.now, {
           endedAt: ended.endedAt,
           durationMs: ended.durationMs,
           viewers: ended.viewers,
+          capture: ended.capture ?? null,
         });
       } catch (err) { logger.warn({ err }, "Could not record session history"); }
     })();

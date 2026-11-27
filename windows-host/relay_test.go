@@ -30,12 +30,12 @@ func TestRelayRequiresAnHTTPSOrigin(t *testing.T) {
 }
 
 func TestTickAndEventsTalkToTheRelay(t *testing.T) {
-	var gotType, gotEvents, gotWait string
+	var gotType, gotEvents, gotCapture, gotWait string
 	var gotBody []byte
 	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 		switch req.URL.Path {
 		case "/api/msfwr/tick":
-			gotType, gotEvents = req.Header.Get("Content-Type"), req.Header.Get("X-Msfwr-Events")
+			gotType, gotEvents, gotCapture = req.Header.Get("Content-Type"), req.Header.Get("X-Msfwr-Events"), req.Header.Get("X-Msfwr-Capture")
 			gotBody, _ = io.ReadAll(req.Body)
 			w.Write([]byte(`{"state":"live","input":[],"patches":true,"key":true}`))
 		case "/api/msfwr/events":
@@ -56,6 +56,9 @@ func TestTickAndEventsTalkToTheRelay(t *testing.T) {
 	if gotType != "application/x-msfwr-frames" || gotEvents != "1" || len(gotBody) != len(body) || !reply.Patches || !reply.Key {
 		t.Fatalf("tick: type %q events %q body %d reply %+v", gotType, gotEvents, len(gotBody), reply)
 	}
+	if gotCapture != "gdi" && gotCapture != "d3d9" {
+		t.Fatalf("tick: unexpected X-Msfwr-Capture %q", gotCapture)
+	}
 	reply = tick{}
 	if err := r.events(ctx, 4*time.Second, &reply); err != nil {
 		t.Fatal(err)
@@ -72,11 +75,12 @@ func TestTickAndEventsTalkToTheRelay(t *testing.T) {
 }
 
 func TestEventStreamAndNumberedTicks(t *testing.T) {
-	var gotSeq string
+	var gotSeq, gotCapture string
 	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 		switch req.URL.Path {
 		case "/api/msfwr/tick":
 			gotSeq = req.Header.Get("X-Msfwr-Seq")
+			gotCapture = req.Header.Get("X-Msfwr-Capture")
 			w.Write([]byte(`{"state":"live","input":[],"patches":true,"pipeline":true,"quality":"sharp"}`))
 		case "/api/msfwr/events":
 			if req.URL.Query().Get("stream") != "1" {
@@ -105,6 +109,9 @@ func TestEventStreamAndNumberedTicks(t *testing.T) {
 	}
 	if gotSeq != "7" || !reply.Pipeline || reply.Quality != "sharp" {
 		t.Fatalf("seq %q reply %+v", gotSeq, reply)
+	}
+	if gotCapture != "gdi" && gotCapture != "d3d9" {
+		t.Fatalf("tick: unexpected X-Msfwr-Capture %q", gotCapture)
 	}
 	var keys []string
 	lines := 0

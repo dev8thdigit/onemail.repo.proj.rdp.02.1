@@ -208,3 +208,17 @@ test("an unlimited plan needs no grace, and older subscriptions load with zero b
   assert.deepEqual([ent.sessionsUsed, ent.urlsUsed, ent.extraSessionsUsed, ent.graceSessions], [9, 0, 0, 0]);
   await assert.rejects(b.addGrace("a", { amount: 5, remarks: "x" }), /unlimited/);
 });
+
+
+test("session history keeps the capture path when it is provided", async () => {
+  const now = { value: 1_000_000 };
+  const b = await makeBilling(now);
+  await b.recordSession({ accountId: "acct-1", raId: "123456", pcName: "PC-1", mode: "unattended", operator: "Acme", startedAt: now.value - 60_000, endedAt: now.value, durationMs: 60_000, viewers: 1, capture: "d3d9" });
+  await b.recordSession({ accountId: "acct-2", raId: "654321", pcName: "PC-2", mode: "link", operator: "", startedAt: now.value - 30_000, endedAt: now.value, durationMs: 30_000, viewers: 2, capture: null });
+  const all = b.listSessions();
+  assert.equal(all.length, 2);
+  const d3d9 = all.find((h) => h.raId === "123456");
+  const missing = all.find((h) => h.raId === "654321");
+  assert.equal(d3d9?.capture, "d3d9");
+  assert.equal(missing?.capture, null);
+});

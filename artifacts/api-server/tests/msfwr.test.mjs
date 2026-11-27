@@ -549,3 +549,24 @@ test("numbered ticks and input are applied in the sender's order", () => {
   store.enqueueInOrder(s, "v1", 2, [{kind: "down", button: 0, x: 0.1, y: 0.1}]);
   assert.deepEqual(store.takeInput(s).map((a) => a.kind), ["release"], "a late batch releases instead of replaying");
 });
+
+
+test("the capture path reported by the host is passed to the ended-session hook", () => {
+  let now = 1_000_000;
+  let ended;
+  const store = createMsfwrStore(() => now, {
+    onEnd(session) { ended = session; },
+  });
+  const host = store.invite();
+  const s = store.authenticate(bearer(host.token), "host");
+  const viewer = store.join(host.code);
+  store.approve(s);
+  // Simulate the route layer storing the X-Msfwr-Capture header value.
+  s.capture = "d3d9";
+  store.tick(s, Buffer.from([255, 216, 255, 217]));
+  now += 1000;
+  store.end(s);
+  assert.equal(ended.capture, "d3d9");
+  assert.equal(store.authenticate(bearer(host.token)), undefined);
+  assert.equal(store.authenticate(bearer(viewer.token)), undefined);
+});
