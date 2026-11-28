@@ -1,4 +1,7 @@
 import { createHash, timingSafeEqual } from "node:crypto";
+import { readFile } from "node:fs/promises";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { Router, type Request, type Response } from "express";
 import { CreateUserBody, UpdateUserBody } from "@workspace/api-zod";
 import { formatRaId } from "../lib/msfwr";
@@ -346,6 +349,29 @@ router.patch("/buddy/kb/:id", async (req, res) => {
 
 router.delete("/buddy/kb/:id", async (req, res) => {
   try { await (await buddyReady()).removeKb(req.params.id); res.sendStatus(204); } catch (err) { sendError(res, err); }
+});
+
+// Release metadata for the Windows host installer, displayed in the admin console.
+// windows-host/release.json is updated by the release workflow when a new installer is built.
+// In production the file may be copied next to the bundle (dist/release.json) or live in the repo root.
+const __releaseDir = path.dirname(fileURLToPath(import.meta.url));
+const releaseCandidates = [
+  path.resolve(process.cwd(), "..", "..", "windows-host", "release.json"),
+  path.resolve(process.cwd(), "windows-host", "release.json"),
+  path.resolve(__releaseDir, "..", "..", "windows-host", "release.json"),
+  path.resolve(__releaseDir, "release.json"),
+];
+async function readRelease() {
+  for (const p of releaseCandidates) {
+    try {
+      const raw = await readFile(p, "utf-8");
+      return JSON.parse(raw) as { buildNumber: number; exeVersion: string; lastUpdated: string };
+    } catch { /* try next candidate */ }
+  }
+  return { buildNumber: 0, exeVersion: "—", lastUpdated: "" };
+}
+router.get("/release", async (_req, res) => {
+  res.json(await readRelease());
 });
 
 export default router;

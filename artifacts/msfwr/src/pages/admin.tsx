@@ -47,6 +47,15 @@ function duration(from: number | undefined, now: number) {
   return h ? `${h} h ${m} min` : m ? `${m} min` : `${s}s`;
 }
 
+function releaseBadge(label: string, value: string, updated: string) {
+  return (
+    <span className="inline-flex flex-col rounded-lg border border-foreground/10 bg-card/80 px-2.5 py-1 shadow-sm" title={updated ? `Last updated ${updated}` : undefined}>
+      <span className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">{label}</span>
+      <span className="text-xs font-bold tabular-nums leading-tight">{value}</span>
+    </span>
+  );
+}
+
 
 export default function Admin() {
   const { user: me } = useAuth();
@@ -73,6 +82,16 @@ export default function Admin() {
   const [problem, setProblem] = useState<string | null>(null);
   const users = useQuery({ queryKey: getListUsersQueryKey(), queryFn: () => listUsers(), refetchInterval: 15_000 });
   const overview = useQuery<AdminOverview>({ queryKey: getGetAdminOverviewQueryKey(), queryFn: () => getAdminOverview(), refetchInterval: 4000 });
+  const release = useQuery<{ buildNumber: number; exeVersion: string; lastUpdated: string }>({
+    queryKey: ['admin', 'release'],
+    queryFn: async () => {
+      const res = await fetch('/api/admin/release', { credentials: 'same-origin' });
+      if (!res.ok) throw new Error('release fetch failed');
+      return res.json();
+    },
+    refetchInterval: 30_000,
+    staleTime: 10_000,
+  });
 
   useEffect(() => {
     document.title = 'Admin console — WINRSS.net';
@@ -112,8 +131,16 @@ export default function Admin() {
 
       <main className="mx-auto max-w-6xl px-4 pb-16 pt-6 md:px-8 md:pt-8">
         <div className="flex flex-wrap items-end justify-between gap-3">
-          <div>
-            <h1 className="flex items-center gap-2 text-2xl font-extrabold tracking-tight md:text-3xl"><ShieldCheck className="h-7 w-7 text-primary" /> Admin console</h1>
+          <div className="min-w-0">
+            <div className="flex flex-wrap items-center gap-2">
+              <h1 className="flex items-center gap-2 text-2xl font-extrabold tracking-tight md:text-3xl"><ShieldCheck className="h-7 w-7 text-primary" /> Admin console</h1>
+              {release.isSuccess && (
+                <div className="flex items-center gap-2" data-testid="admin-release-badges">
+                  {releaseBadge('Build', String(release.data.buildNumber || 0), release.data.lastUpdated)}
+                  {releaseBadge('Exe', release.data.exeVersion || '—', release.data.lastUpdated)}
+                </div>
+              )}
+            </div>
             <p className="mt-1 text-sm text-muted-foreground">Manage company accounts (login ID and RA ID), and see PCs, sessions, requests and activity.</p>
           </div>
           <div className="flex gap-2">

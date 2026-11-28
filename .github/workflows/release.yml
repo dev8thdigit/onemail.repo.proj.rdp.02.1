@@ -59,6 +59,31 @@ jobs:
           fi
           echo "Releasing $tag"
           echo "TAG=$tag" >> "$GITHUB_ENV"
+      - name: Bump release metadata
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          exe_version="$(tr -d '[:space:]' < windows-host/VERSION)"
+          now="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          mkdir -p "$(dirname windows-host/release.json)"
+          if [[ -f windows-host/release.json ]]; then
+            build_number="$(jq -r '.buildNumber // 0' windows-host/release.json)"
+          else
+            build_number=0
+          fi
+          build_number=$((build_number + 1))
+          jq -n \
+            --arg exeVersion "$exe_version" \
+            --arg lastUpdated "$now" \
+            --argjson buildNumber "$build_number" \
+            '{buildNumber: $buildNumber, exeVersion: $exeVersion, lastUpdated: $lastUpdated}' \
+            > windows-host/release.json
+          git add windows-host/release.json
+          git commit -m "chore(release): bump build ${build_number} for ${exe_version} [skip ci]" || true
+          git push origin HEAD:${GITHUB_REF_NAME}
+          echo "RELEASE_SHA=$(git rev-parse HEAD)" >> "$GITHUB_ENV"
       - uses: actions/setup-go@v5
         with:
           go-version-file: windows-host/go.mod
@@ -79,6 +104,6 @@ jobs:
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" "$file" --clobber
           else
-            gh release create "$TAG" "$file" --target "$GITHUB_SHA" --title "WINRSS.net $TAG" \
+            gh release create "$TAG" "$file" --target "${RELEASE_SHA:-$GITHUB_SHA}" --title "WINRSS.net $TAG" \
               --notes "Windows 10/11 x64 installer for the WINRSS.net host. This preview installer is unsigned, so Windows SmartScreen may warn before it runs."
           fi
