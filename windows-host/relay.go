@@ -76,7 +76,7 @@ func newRelay(value string) (*relay, error) {
 		origin: "https://" + u.Host,
 		base:   "https://" + u.Host + "/api/msfwr/",
 		client: &http.Client{
-			Transport: tr, Timeout: 5 * time.Second,
+			Transport: tr, Timeout: 10 * time.Second,
 			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 		},
 	}, nil
@@ -113,8 +113,9 @@ func (r *relay) tickSeq(ctx context.Context, body []byte, contentType string, ev
 		extra["X-Msfwr-Seq"] = fmt.Sprint(seq)
 	}
 	client := r.client
-	if len(body) > 256*1024 {
-		// Big keyframes on a slow uplink need longer than a heartbeat.
+	if len(body) > 128*1024 {
+		// Keyframes and big patches on a slow uplink need longer than a
+		// heartbeat; 128 KiB catches most full-screen patches.
 		c := *r.client
 		c.Timeout = 20 * time.Second
 		client = &c

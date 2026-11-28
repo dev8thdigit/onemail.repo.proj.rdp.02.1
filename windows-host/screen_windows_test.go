@@ -125,9 +125,9 @@ func TestGrabTrackedSwitchesToD3D9AfterQuietFrames(t *testing.T) {
 }
 
 func TestGrabTrackedFallsBackWhenD3D9EchoesStaleFrames(t *testing.T) {
-	oldGdiStill, oldDxPathOn := gdiStill, dxPathOn
-	gdiStill, dxPathOn = 0, true
-	defer func() { gdiStill, dxPathOn = oldGdiStill, oldDxPathOn }()
+	oldGdiStill, oldDxPathOn, oldDxStill := gdiStill, dxPathOn, dxStill
+	gdiStill, dxPathOn, dxStill = 0, true, 0
+	defer func() { gdiStill, dxPathOn, dxStill = oldGdiStill, oldDxPathOn, oldDxStill }()
 
 	first := newFrame(10, 10, 55)
 	// nil DX frames mean the compositor echoed the previous frame.
@@ -153,5 +153,82 @@ func TestGrabTrackedFallsBackWhenD3D9EchoesStaleFrames(t *testing.T) {
 		if img == nil || isBlack(img) {
 			t.Fatalf("stale echo %d produced a black/nil frame", i)
 		}
+	}
+}
+
+func TestGrabTrackedSuppressesBlackD3D9Frame(t *testing.T) {
+	oldGdiStill, oldDxPathOn, oldDxStill := gdiStill, dxPathOn, dxStill
+	gdiStill, dxPathOn, dxStill = 0, true, 0
+	defer func() { gdiStill, dxPathOn, dxStill = oldGdiStill, oldDxPathOn, oldDxStill }()
+
+	first := newFrame(10, 10, 55)
+	black := image.NewRGBA(image.Rect(0, 0, 10, 10))
+	src := &fakeSource{dxFrames: []*image.RGBA{first, black}}
+
+	img, _, _, rects, err := grabTracked(src)
+	if err != nil {
+		t.Fatalf("first dx grab: %v", err)
+	}
+	if rects == nil || isBlack(img) {
+		t.Fatalf("first dx grab should be changed and non-black, got rects=%v black=%v", rects, isBlack(img))
+	}
+
+	// A black D3D9 frame that differs from the previous one must not be
+	// emitted; the previous non-black frame stays visible.
+	img, _, _, rects, err = grabTracked(src)
+	if err != nil {
+		t.Fatalf("black dx grab: %v", err)
+	}
+	if rects != nil {
+		t.Fatal("black frame should have been suppressed")
+	}
+	if img == nil || isBlack(img) {
+		t.Fatal("suppressed black frame should keep the previous image")
+	}
+}
+
+func TestGrabTrackedSwitchesBackToGDIWhenItRecovers(t *testing.T) {
+	oldGdiStill, oldDxPathOn, oldDxStill := gdiStill, dxPathOn, dxStill
+	gdiStill, dxPathOn, dxStill = 0, true, 0
+	defer func() { gdiStill, dxPathOn, dxStill = oldGdiStill, oldDxPathOn, oldDxStill }()
+
+	first := newFrame(10, 10, 55)
+	gdiLive := newFrame(10, 10, 77)
+	// D3D9 goes quiet, then GDI starts producing content again.
+	src := &fakeSource{dxFrames: []*image.RGBA{first, nil, nil}, gdiFrames: []*image.RGBA{nil, gdiLive}}
+
+	img, _, _, rects, err := grabTracked(src)
+	if err != nil {
+		t.Fatalf("first dx grab: %v", err)
+	}
+	if rects == nil || isBlack(img) {
+		t.Fatalf("first dx grab should be changed and non-black, got rects=%v black=%v", rects, isBlack(img))
+	}
+
+	for i := 0; i < dxProbeGdiAfter; i++ {
+		img, _, _, rects, err = grabTracked(src)
+		if err != nil {
+			t.Fatalf("quiet dx frame %d: %v", i, err)
+		}
+		if rects != nil {
+			t.Fatalf("quiet dx frame %d should report no change", i)
+		}
+		if captureMethod() != "d3d9" {
+			t.Fatalf("quiet frame %d should still use d3d9", i)
+		}
+	}
+
+	img, _, _, rects, err = grabTracked(src)
+	if err != nil {
+		t.Fatalf("gdi recovery grab: %v", err)
+	}
+	if rects == nil {
+		t.Fatal("gdi recovery should report a changed frame")
+	}
+	if captureMethod() != "gdi" {
+		t.Fatalf("expected gdi after recovery, got %s", captureMethod())
+	}
+	if img == nil || isBlack(img) {
+		t.Fatal("gdi recovery returned a black/nil frame")
 	}
 }

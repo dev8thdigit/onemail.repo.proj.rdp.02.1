@@ -116,6 +116,7 @@ func stream(ctx context.Context, r *relay) error {
 	defer screen.close()
 	defer screen.releaseDX()
 	gdiStill, dxPathOn = 0, false
+	lastGoodFrame = nil
 	screen.limit(pace.prof.maxW, pace.prof.maxH)
 	frame, w, h, rects, err := screen.grab()
 	if err != nil {
@@ -312,10 +313,13 @@ func stream(ctx context.Context, r *relay) error {
 		// keyframe so their edges and low-quality blocks clear.
 		settle := rects == nil && refine && patches && started.Sub(lastChange) > 800*time.Millisecond
 		if rects != nil || needKey || settle || time.Since(lastTick) >= heartbeat {
-			// Wait for a free upload slot, taking answers meanwhile.
+			// Wait for a free upload slot, taking answers meanwhile. Pipelining
+			// lets several numbered ticks be in flight so a slow uplink does not
+			// stall capture; the relay reorders them and asks for a keyframe if
+			// the gap gets too wide.
 			limit := 1
 			if pipeline {
-				limit = 2
+				limit = 4
 			}
 			for inFlight >= limit {
 				select {
@@ -453,12 +457,19 @@ func stream(ctx context.Context, r *relay) error {
 // frames in a row we switch to reading the composited desktop through
 // Direct3D9 so the video keeps flowing, and switch back as soon as GDI sees
 // motion again.
-const gdiQuietFrames = 4
+const gdiQuietFrames = 2
+
+// After this many unchanged D3D9 frames in a row we sample the GDI path once
+// to see if it has started producing content again (e.g. the fullscreen app
+// closed). If GDI is still quiet we stay on the faster D3D9 path.
+const dxProbeGdiAfter = 2
 
 var (
-	gdiStill   int
-	dxPathOn   bool
-	lastFrames []*image.RGBA // keep D3D scratch alive across grabs
+	gdiStill      int
+	dxStill       int
+	dxPathOn      bool
+	lastFrames    []*image.RGBA // keep D3D scratch alive across grabs
+	lastGoodFrame *image.RGBA   // last non-black frame, used to suppress black flashes
 )
 
 // captureSource abstracts the two screen-capture paths so the switch-over logic
@@ -476,13 +487,42 @@ func captureMethod() string {
 	return "gdi"
 }
 
+// isBlackRGBA reports whether every pixel in img is black. The alpha channel is
+// ignored because capture paths always set it to 255.
+func isBlackRGBA(img *image.RGBA) bool {
+	p := img.Pix
+	for i := 0; i < len(p); i += 4 {
+		if p[i] != 0 || p[i+1] != 0 || p[i+2] != 0 {
+			return false
+		}
+	}
+	return true
+}
+
+// copyRGBA returns an independent copy of img. The fallback path keeps this so
+// a later grab cannot overwrite the frame we show while the active path is
+// producing black frames.
+func copyRGBA(img *image.RGBA) *image.RGBA {
+	out := image.NewRGBA(img.Bounds())
+	copy(out.Pix, img.Pix)
+	return out
+}
+
 func grabTracked(screen captureSource) (*image.RGBA, int, int, []image.Rectangle, error) {
 	keep := func(img *image.RGBA, rects []image.Rectangle) {
 		lastFrames = lastFrames[:0]
 		if img != nil {
 			lastFrames = append(lastFrames, img)
 		}
-		_ = rects
+		if img != nil && !isBlackRGBA(img) && (rects != nil || lastGoodFrame == nil) {
+			lastGoodFrame = copyRGBA(img)
+		}
+	}
+	suppressBlack := func(img *image.RGBA, rects []image.Rectangle) (*image.RGBA, []image.Rectangle) {
+		if img != nil && isBlackRGBA(img) && lastGoodFrame != nil {
+			return lastGoodFrame, nil
+		}
+		return img, rects
 	}
 	if !dxPathOn {
 		frame, w, h, rects, err := screen.grab()
@@ -490,6 +530,7 @@ func grabTracked(screen captureSource) (*image.RGBA, int, int, []image.Rectangle
 			return nil, 0, 0, nil, err
 		}
 		keep(frame, rects)
+		frame, rects = suppressBlack(frame, rects)
 		if rects == nil {
 			gdiStill++
 		} else {
@@ -503,14 +544,42 @@ func grabTracked(screen captureSource) (*image.RGBA, int, int, []image.Rectangle
 	frame, w, h, rects, err := screen.grabDX()
 	if err != nil {
 		// D3D unavailable: stay on the GDI path instead of ending the session.
-		dxPathOn, gdiStill = false, 0
-		return screen.grab()
+		dxPathOn, gdiStill, dxStill = false, 0, 0
+		frame, w, h, rects, err = screen.grab()
+		if err != nil {
+			return nil, 0, 0, nil, err
+		}
+		keep(frame, rects)
+		frame, rects = suppressBlack(frame, rects)
+		if rects == nil {
+			gdiStill++
+		} else {
+			gdiStill = 0
+		}
+		return frame, w, h, rects, nil
 	}
 	keep(frame, rects)
+	frame, rects = suppressBlack(frame, rects)
 	if rects != nil {
-		gdiStill = 0
+		gdiStill, dxStill = 0, 0
+		return frame, w, h, rects, nil
 	}
-	return frame, w, h, rects, nil
+	// D3D9 is quiet. Every so often probe GDI to see if it has recovered, and
+	// switch back when it has real changes so we do not stay on the fallback
+	// path longer than necessary.
+	dxStill++
+	if dxStill >= dxProbeGdiAfter {
+		g, _, _, r, gerr := screen.grab()
+		if gerr == nil && r != nil {
+			dxPathOn, dxStill, gdiStill = false, 0, 0
+			keep(g, r)
+			g, r = suppressBlack(g, r)
+			return g, w, h, r, nil
+		}
+		// Probe again on the next quiet frame so we notice GDI recovery quickly.
+		dxStill = dxProbeGdiAfter - 1
+	}
+	return frame, w, h, nil, nil
 }
 
 // retryFor is how long the PC keeps trying through network hiccups before
