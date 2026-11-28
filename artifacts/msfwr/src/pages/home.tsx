@@ -1010,12 +1010,24 @@ function ConnectView({ code, setCode, error, pending, onSubmit }: {
 
 function DownloadView({ installer, relay }: { installer: string; relay: string }) {
   const [copied, setCopied] = useState(false);
-  // Label the button with the release it downloads. The link itself always
-  // follows releases/latest, so the button works even if this lookup fails.
+  // Label the button with the release it downloads. Prefer the local release
+  // metadata (served by Vercel as /api/admin/release) so the panel works even
+  // when the GitHub API is rate-limited or blocked; fall back to GitHub.
   const [release, setRelease] = useState('');
   const [published, setPublished] = useState<Date | null>(null);
   useEffect(() => {
     const ctrl = new AbortController();
+    fetch('/api/admin/release', { signal: ctrl.signal })
+      .then((r) => (r.ok ? (r.json() as Promise<{ exeVersion?: string; lastUpdated?: string }>) : null))
+      .then((r) => {
+        if (!r) return;
+        if (typeof r.exeVersion === 'string' && /^v?[0-9][0-9A-Za-z.+-]{0,31}$/.test(r.exeVersion)) {
+          setRelease(r.exeVersion);
+        }
+        const at = typeof r.lastUpdated === 'string' ? new Date(r.lastUpdated) : null;
+        if (at && !Number.isNaN(at.getTime())) setPublished(at);
+      })
+      .catch(() => {});
     fetch('https://api.github.com/repos/dev8thdigit/onemail.repo.proj.rdp.02.1/releases/latest', { signal: ctrl.signal })
       .then((r) => (r.ok ? r.json() : null))
       .then((r) => {

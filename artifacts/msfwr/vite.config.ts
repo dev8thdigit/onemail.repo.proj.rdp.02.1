@@ -1,9 +1,44 @@
-import path from 'path';
+import { copyFile, mkdir, stat } from 'node:fs/promises';
+import path from 'node:path';
 import react from '@vitejs/plugin-react';
 import tailwindcss from '@tailwindcss/vite';
-import { defineConfig } from 'vite';
+import { defineConfig, type Plugin } from 'vite';
 
 import runtimeErrorOverlay from '@replit/vite-plugin-runtime-error-modal';
+
+// Copy the Windows host release metadata into the build output so Vercel can
+// serve /api/admin/release as a static JSON file. This avoids depending on the
+// Render relay for read-only release information.
+function releaseInfoPlugin(): Plugin {
+  return {
+    name: 'release-info',
+    async closeBundle() {
+      const releaseSource = path.resolve(
+        import.meta.dirname,
+        '..',
+        '..',
+        'windows-host',
+        'release.json',
+      );
+      const releaseTarget = path.resolve(
+        import.meta.dirname,
+        'dist',
+        'public',
+        'api',
+        'admin',
+        'release.json',
+      );
+      try {
+        await stat(releaseSource);
+        await mkdir(path.dirname(releaseTarget), { recursive: true });
+        await copyFile(releaseSource, releaseTarget);
+      } catch (err) {
+        // Missing release metadata is not fatal; the endpoint falls back to
+        // the API server default values.
+      }
+    },
+  };
+}
 
 const rawPort = process.env.PORT;
 
@@ -33,6 +68,7 @@ export default defineConfig({
     react(),
     tailwindcss(),
     runtimeErrorOverlay(),
+    releaseInfoPlugin(),
     ...(process.env.NODE_ENV !== 'production' &&
     process.env.REPL_ID !== undefined
       ? [

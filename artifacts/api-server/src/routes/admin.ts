@@ -358,7 +358,11 @@ const __releaseDir = path.dirname(fileURLToPath(import.meta.url));
 const releaseCandidates = [
   path.resolve(process.cwd(), "..", "..", "windows-host", "release.json"),
   path.resolve(process.cwd(), "windows-host", "release.json"),
+  path.resolve(process.cwd(), "artifacts", "api-server", "dist", "release.json"),
+  path.resolve(process.cwd(), "dist", "release.json"),
   path.resolve(__releaseDir, "..", "..", "windows-host", "release.json"),
+  path.resolve(__releaseDir, "..", "..", "..", "windows-host", "release.json"),
+  path.resolve(__releaseDir, "..", "release.json"),
   path.resolve(__releaseDir, "release.json"),
 ];
 type ReleaseChange = { description: string; at: string };
