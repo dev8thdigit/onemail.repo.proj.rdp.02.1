@@ -56,7 +56,7 @@ func TestTickAndEventsTalkToTheRelay(t *testing.T) {
 	if gotType != "application/x-msfwr-frames" || gotEvents != "1" || len(gotBody) != len(body) || !reply.Patches || !reply.Key {
 		t.Fatalf("tick: type %q events %q body %d reply %+v", gotType, gotEvents, len(gotBody), reply)
 	}
-	if gotCapture != "gdi" && gotCapture != "d3d9" {
+	if gotCapture != "gdi" && gotCapture != "d3d9" && gotCapture != "dxgi" {
 		t.Fatalf("tick: unexpected X-Msfwr-Capture %q", gotCapture)
 	}
 	reply = tick{}
@@ -110,7 +110,7 @@ func TestEventStreamAndNumberedTicks(t *testing.T) {
 	if gotSeq != "7" || !reply.Pipeline || reply.Quality != "sharp" {
 		t.Fatalf("seq %q reply %+v", gotSeq, reply)
 	}
-	if gotCapture != "gdi" && gotCapture != "d3d9" {
+	if gotCapture != "gdi" && gotCapture != "d3d9" && gotCapture != "dxgi" {
 		t.Fatalf("tick: unexpected X-Msfwr-Capture %q", gotCapture)
 	}
 	var keys []string

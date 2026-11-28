@@ -115,7 +115,7 @@ func stream(ctx context.Context, r *relay) error {
 	screen := newCapturer()
 	defer screen.close()
 	defer screen.releaseDX()
-	gdiStill, dxPathOn = 0, false
+	gdiStill, dxStill, capturePath = 0, 0, "gdi"
 	lastGoodFrame = nil
 	screen.limit(pace.prof.maxW, pace.prof.maxH)
 	frame, w, h, rects, err := screen.grab()
@@ -454,38 +454,35 @@ func stream(ctx context.Context, r *relay) error {
 // The stream normally reads the screen through a GDI DC. Fullscreen and
 // exam-lockdown apps can stop that DC from showing new content while the
 // desktop itself keeps compositing; when GDI reports no changes for a few
-// frames in a row we switch to reading the composited desktop through
-// Direct3D9 so the video keeps flowing, and switch back as soon as GDI sees
-// motion again.
+// frames in a row we switch to DXGI Desktop Duplication, which reads the
+// composited desktop directly from the DWM. If DXGI is unavailable we fall
+// back to the older Direct3D9 reference-device path. We switch back to GDI as
+// soon as it sees motion again.
 const gdiQuietFrames = 2
 
-// After this many unchanged D3D9 frames in a row we sample the GDI path once
-// to see if it has started producing content again (e.g. the fullscreen app
-// closed). If GDI is still quiet we stay on the faster D3D9 path.
+// After this many unchanged fallback frames in a row we sample the GDI path
+// once to see if it has started producing content again (e.g. the fullscreen
+// app closed). If GDI is still quiet we stay on the faster fallback path.
 const dxProbeGdiAfter = 2
 
 var (
 	gdiStill      int
 	dxStill       int
-	dxPathOn      bool
+	capturePath   = "gdi" // "gdi", "dxgi", or "d3d9"
 	lastFrames    []*image.RGBA // keep D3D scratch alive across grabs
 	lastGoodFrame *image.RGBA   // last non-black frame, used to suppress black flashes
 )
 
-// captureSource abstracts the two screen-capture paths so the switch-over logic
-// in grabTracked can be unit-tested without a real Windows desktop.
+// captureSource abstracts the screen-capture paths so the switch-over logic in
+// grabTracked can be unit-tested without a real Windows desktop.
 type captureSource interface {
 	grab() (*image.RGBA, int, int, []image.Rectangle, error)
+	grabDXGI() (*image.RGBA, int, int, []image.Rectangle, error)
 	grabDX() (*image.RGBA, int, int, []image.Rectangle, error)
 }
 
 // captureMethod reports the active screen-capture path for telemetry.
-func captureMethod() string {
-	if dxPathOn {
-		return "d3d9"
-	}
-	return "gdi"
-}
+func captureMethod() string { return capturePath }
 
 // isBlackRGBA reports whether every pixel in img is black. The alpha channel is
 // ignored because capture paths always set it to 255.
@@ -524,7 +521,7 @@ func grabTracked(screen captureSource) (*image.RGBA, int, int, []image.Rectangle
 		}
 		return img, rects
 	}
-	if !dxPathOn {
+	tryGDI := func() (*image.RGBA, int, int, []image.Rectangle, error) {
 		frame, w, h, rects, err := screen.grab()
 		if err != nil {
 			return nil, 0, 0, nil, err
@@ -536,50 +533,82 @@ func grabTracked(screen captureSource) (*image.RGBA, int, int, []image.Rectangle
 		} else {
 			gdiStill = 0
 		}
-		if gdiStill >= gdiQuietFrames {
-			dxPathOn = true // tried on the next grab; reset if it fails
-		}
 		return frame, w, h, rects, nil
 	}
-	frame, w, h, rects, err := screen.grabDX()
-	if err != nil {
-		// D3D unavailable: stay on the GDI path instead of ending the session.
-		dxPathOn, gdiStill, dxStill = false, 0, 0
-		frame, w, h, rects, err = screen.grab()
+	probeGDI := func(w, h int) (*image.RGBA, int, int, []image.Rectangle, bool) {
+		g, _, _, r, gerr := screen.grab()
+		if gerr == nil && r != nil {
+			capturePath = "gdi"
+			dxStill = 0
+			keep(g, r)
+			g, r = suppressBlack(g, r)
+			return g, w, h, r, true
+		}
+		return nil, 0, 0, nil, false
+	}
+
+	switch capturePath {
+	case "gdi":
+		frame, w, h, rects, err := tryGDI()
 		if err != nil {
 			return nil, 0, 0, nil, err
 		}
+		if gdiStill >= gdiQuietFrames {
+			// Next tick we try the DXGI compositor path; if it fails we fall
+			// back to the older D3D9 reference-device path.
+			capturePath = "dxgi"
+			dxStill = 0
+		}
+		return frame, w, h, rects, nil
+	case "dxgi":
+		frame, w, h, rects, err := screen.grabDXGI()
+		if err != nil {
+			// DXGI unavailable on this machine or for this desktop; fall back
+			// to D3D9 rather than ending the session.
+			capturePath = "d3d9"
+			dxStill, gdiStill = 0, 0
+			return tryGDI()
+		}
 		keep(frame, rects)
 		frame, rects = suppressBlack(frame, rects)
-		if rects == nil {
-			gdiStill++
-		} else {
-			gdiStill = 0
+		if rects != nil {
+			dxStill, gdiStill = 0, 0
+			return frame, w, h, rects, nil
 		}
-		return frame, w, h, rects, nil
-	}
-	keep(frame, rects)
-	frame, rects = suppressBlack(frame, rects)
-	if rects != nil {
-		gdiStill, dxStill = 0, 0
-		return frame, w, h, rects, nil
-	}
-	// D3D9 is quiet. Every so often probe GDI to see if it has recovered, and
-	// switch back when it has real changes so we do not stay on the fallback
-	// path longer than necessary.
-	dxStill++
-	if dxStill >= dxProbeGdiAfter {
-		g, _, _, r, gerr := screen.grab()
-		if gerr == nil && r != nil {
-			dxPathOn, dxStill, gdiStill = false, 0, 0
-			keep(g, r)
-			g, r = suppressBlack(g, r)
-			return g, w, h, r, nil
+		dxStill++
+		if dxStill >= dxProbeGdiAfter {
+			if g, gw, gh, gr, ok := probeGDI(w, h); ok {
+				return g, gw, gh, gr, nil
+			}
+			dxStill = dxProbeGdiAfter - 1
 		}
-		// Probe again on the next quiet frame so we notice GDI recovery quickly.
-		dxStill = dxProbeGdiAfter - 1
+		return frame, w, h, nil, nil
+	case "d3d9":
+		frame, w, h, rects, err := screen.grabDX()
+		if err != nil {
+			// D3D unavailable: go back to GDI instead of ending the session.
+			capturePath = "gdi"
+			dxStill, gdiStill = 0, 0
+			return tryGDI()
+		}
+		keep(frame, rects)
+		frame, rects = suppressBlack(frame, rects)
+		if rects != nil {
+			dxStill, gdiStill = 0, 0
+			return frame, w, h, rects, nil
+		}
+		dxStill++
+		if dxStill >= dxProbeGdiAfter {
+			if g, gw, gh, gr, ok := probeGDI(w, h); ok {
+				return g, gw, gh, gr, nil
+			}
+			dxStill = dxProbeGdiAfter - 1
+		}
+		return frame, w, h, nil, nil
 	}
-	return frame, w, h, nil, nil
+	// Unknown state: recover to GDI.
+	capturePath = "gdi"
+	return tryGDI()
 }
 
 // retryFor is how long the PC keeps trying through network hiccups before

@@ -650,7 +650,7 @@ export const ApproveMsfwrResponse = zod.void()
 export const TickMsfwrHeader = zod.object({
   "X-Msfwr-Seq": zod.int().min(1).optional().describe('Optional request sequence number so the relay can reorder out-of-order heartbeats.'),
   "X-Msfwr-Events": zod.enum(['1']).optional().describe('Set to 1 when the host is reading input from /msfwr/events instead of the reply.'),
-  "X-Msfwr-Capture": zod.enum(['gdi', 'd3d9']).optional().describe('The screen-capture path the host used for this tick (gdi or d3d9).')
+  "X-Msfwr-Capture": zod.enum(['gdi', 'dxgi', 'd3d9']).optional().describe('The screen-capture path the host used for this tick (gdi, dxgi, or d3d9).')
 })
 
 export const tickMsfwrResponseInputItemXMin = 0;

@@ -75,7 +75,7 @@ export type EndedSession = {
   endedAt: number;
   durationMs: number;
   viewers: number;
-  capture?: "gdi" | "d3d9";
+  capture?: "gdi" | "dxgi" | "d3d9";
 };
 
 // Optional lifecycle hooks. They are best-effort and must never throw into
@@ -153,8 +153,8 @@ export type Session = {
   // Long-polling requests waiting for a frame, input or the session's end.
   watchers?: Set<() => void>;
   closed?: boolean;
-  // The screen-capture path the host reported via X-Msfwr-Capture (gdi or d3d9).
-  capture?: "gdi" | "d3d9";
+  // The screen-capture path the host reported via X-Msfwr-Capture (gdi, dxgi, or d3d9).
+  capture?: "gdi" | "dxgi" | "d3d9";
 };
 
 // One screen update: a keyframe (the whole screen) or a patch (a JPEG of the

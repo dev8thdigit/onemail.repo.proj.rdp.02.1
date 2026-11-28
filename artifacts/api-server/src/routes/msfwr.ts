@@ -283,11 +283,11 @@ function sequenceOf(req: Request) {
   return value && /^\d{1,9}$/.test(value) ? Number(value) : undefined;
 }
 
-// The screen-capture path a host reports (gdi or d3d9). Unknown values are
+// The screen-capture path a host reports (gdi, dxgi, or d3d9). Unknown values are
 // ignored so newer hosts cannot break an older relay.
-function captureOf(req: Request): "gdi" | "d3d9" | undefined {
+function captureOf(req: Request): "gdi" | "dxgi" | "d3d9" | undefined {
   const value = req.get("x-msfwr-capture");
-  return value === "gdi" || value === "d3d9" ? value : undefined;
+  return value === "gdi" || value === "dxgi" || value === "d3d9" ? value : undefined;
 }
 
 // How long one streaming response lasts before the client opens the next,
