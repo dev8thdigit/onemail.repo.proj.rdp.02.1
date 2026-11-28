@@ -1,7 +1,7 @@
 {
-  "buildNumber": 4,
+  "buildNumber": 5,
   "exeVersion": "0.8.0",
-  "lastUpdated": "2026-11-28T16:53:13Z",
+  "lastUpdated": "2026-11-28T17:04:13Z",
   "changes": [
     {
       "description": "Show build info and release date in admin and download pages",
