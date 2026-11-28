@@ -15,8 +15,6 @@ var (
 	user            = syscall.NewLazyDLL("user32.dll")
 	gdi             = syscall.NewLazyDLL("gdi32.dll")
 	d3d9            = syscall.NewLazyDLL("d3d9.dll")
-	dxgi            = syscall.NewLazyDLL("dxgi.dll")
-	d3d11           = syscall.NewLazyDLL("d3d11.dll")
 	getDC           = user.NewProc("GetDC")
 	releaseDC       = user.NewProc("ReleaseDC")
 	getMetrics      = user.NewProc("GetSystemMetrics")
@@ -33,8 +31,6 @@ var (
 	stretch         = gdi.NewProc("StretchBlt")
 	stretchMode     = gdi.NewProc("SetStretchBltMode")
 	direct3DCreate9 = d3d9.NewProc("Direct3DCreate9")
-	createDXGIFactory1 = dxgi.NewProc("CreateDXGIFactory1")
-	d3d11CreateDevice  = d3d11.NewProc("D3D11CreateDevice")
 )
 
 // D3DCREATE constants and the vtable indices of the Direct3D9 methods we use.
@@ -83,113 +79,6 @@ type d3d9Mode struct {
 type d3d9LockedRect struct {
 	Pitch int32
 	pBits *byte
-}
-
-// DXGI / D3D11 constants and GUIDs used by the Desktop Duplication capture path.
-const (
-	dxgiFormatB8G8R8A8UNORM = 87
-	d3d11UsageStaging       = 3
-	d3d11CpuAccessRead      = 0x20000
-	d3d11MapRead            = 1
-	d3d11DriverTypeHardware = 1
-	d3d11FeatureLevel11_0   = 0xb000
-	dxgiErrorWaitTimeout    = 0x887A0027
-	dxgiErrorAccessLost     = 0x887A0026
-	dxgiErrorSessionDisconnected = 0x887A0028
-
-	// IUnknown slots.
-	iUnknownQueryInterface = 0
-	iUnknownAddRef         = 1
-	iUnknownRelease        = 2
-
-	// IDXGIFactory1 slots (after IUnknown + IDXGIObject + IDXGIFactory).
-	idxgiFactory1EnumAdapters1 = 12
-
-	// IDXGIAdapter slots (after IUnknown + IDXGIObject).
-	idxgiAdapterEnumOutputs = 7
-
-	// IDXGIOutput slots (after IUnknown + IDXGIObject).
-	idxgiOutputGetDesc = 7
-
-	// IDXGIOutput1 slots (after IDXGIOutput + 3 extra methods).
-	idxgiOutput1DuplicateOutput = 22
-
-	// IDXGIOutputDuplication slots (after IUnknown + IDXGIObject).
-	idxgiOutputDuplicationGetDesc         = 7
-	idxgiOutputDuplicationAcquireNextFrame = 8
-	idxgiOutputDuplicationReleaseFrame    = 14
-
-	// ID3D11Device slots (after IUnknown).
-	id3d11DeviceCreateTexture2D = 5
-
-	// ID3D11DeviceContext slots (after IUnknown + ID3D11DeviceChild).
-	id3d11DeviceContextMap         = 14
-	id3d11DeviceContextUnmap       = 15
-	id3d11DeviceContextCopyResource = 47
-)
-
-// iidIDXGIFactory1, iidIDXGIOutput1, iidID3D11Texture2D are the COM interface
-// GUIDs we QueryInterface for. They are laid out as the Windows RPC GUID struct.
-var (
-	iidIDXGIFactory1    = guid(0x770ac78f, 0x98d3, 0x11d2, [8]byte{0x99, 0x05, 0x00, 0xa0, 0xc9, 0x69, 0x72, 0x3b})
-	iidIDXGIOutput1     = guid(0x00cddea8, 0x939b, 0x4b83, [8]byte{0xa3, 0x40, 0xa6, 0x85, 0x22, 0x66, 0x66, 0xcc})
-	iidID3D11Texture2D  = guid(0x6f15aaf2, 0xd208, 0x4e89, [8]byte{0x9a, 0xb4, 0x48, 0x95, 0x35, 0xd3, 0x4f, 0x9c})
-)
-
-func guid(a uint32, b, c uint16, d [8]byte) syscall.GUID {
-	return syscall.GUID{Data1: a, Data2: b, Data3: c, Data4: d}
-}
-
-// dxgiOutputDesc mirrors DXGI_OUTPUT_DESC.
-type dxgiOutputDesc struct {
-	DeviceName        [32]uint16
-	Left, Top         int32
-	Right, Bottom     int32
-	AttachedToDesktop uint32
-	Rotation          uint32
-	Monitor           uintptr
-}
-
-// dxgiOutduplDesc mirrors DXGI_OUTDUPL_DESC.
-type dxgiOutduplDesc struct {
-	Width, Height              uint32
-	RefreshNumerator           uint32
-	RefreshDenominator         uint32
-	Format                     uint32
-	ScanlineOrdering           uint32
-	Scaling                    uint32
-	Rotation                   uint32
-	DesktopImageInSystemMemory uint32
-}
-
-// dxgiOutduplFrameInfo mirrors DXGI_OUTDUPL_FRAME_INFO.
-type dxgiOutduplFrameInfo struct {
-	LastPresentTime           int64
-	LastMouseUpdateTime       int64
-	AccumulatedFrames         uint32
-	RectsCoalesced            uint32
-	ProtectedContentMaskedOut uint32
-	PointerX                  int32
-	PointerY                  int32
-	PointerVisible            uint32
-	TotalMetadataBufferSize   uint32
-	PointerShapeBufferSize    uint32
-}
-
-// d3d11Texture2DDesc mirrors D3D11_TEXTURE2D_DESC.
-type d3d11Texture2DDesc struct {
-	Width, Height, MipLevels, ArraySize uint32
-	Format                              uint32
-	SampleCount, SampleQuality          uint32
-	Usage                               uint32
-	BindFlags, CPUAccessFlags, MiscFlags uint32
-}
-
-// d3d11MappedSubresource mirrors D3D11_MAPPED_SUBRESOURCE.
-type d3d11MappedSubresource struct {
-	Data       uintptr
-	RowPitch   uint32
-	DepthPitch uint32
 }
 
 // slot returns the address of a COM vtable entry. obj is a pointer returned by
@@ -367,228 +256,6 @@ func (d *dxCapturer) grab(dst []byte, dw, dh int) (bool, error) {
 	return true, nil
 }
 
-// dxgiCapturer reads the composited desktop through DXGI Desktop Duplication.
-// This works for fullscreen and protected windows that block the GDI screen DC
-// but still go through the DWM compositor. It is preferred over the D3D9
-// reference-device fallback because it sees the real desktop, not a back buffer
-// that may echo stale frames.
-type dxgiCapturer struct {
-	dev, ctx, dup, staging, prevTex uintptr
-	vdup, vctx, vdev, vstaging      uintptr
-	w, h                            int
-	prev                            []byte
-}
-
-func (d *dxgiCapturer) ok() bool { return d.dup != 0 }
-
-func (d *dxgiCapturer) dispose() {
-	if d.staging != 0 {
-		call3(d.vstaging+iUnknownRelease*ptrSize, d.staging, 0, 0)
-		d.staging, d.vstaging = 0, 0
-	}
-	if d.dup != 0 {
-		call3(d.vdup+idxgiOutputDuplicationReleaseFrame*ptrSize, d.dup, 0, 0)
-		call3(d.vdup+iUnknownRelease*ptrSize, d.dup, 0, 0)
-		d.dup, d.vdup = 0, 0
-	}
-	if d.ctx != 0 {
-		call3(d.vctx+iUnknownRelease*ptrSize, d.ctx, 0, 0)
-		d.ctx, d.vctx = 0, 0
-	}
-	if d.dev != 0 {
-		call3(d.vdev+iUnknownRelease*ptrSize, d.dev, 0, 0)
-		d.dev, d.vdev = 0, 0
-	}
-	d.prev = d.prev[:0]
-	d.w, d.h = 0, 0
-}
-
-func (d *dxgiCapturer) build(w, h int) error {
-	d.dispose()
-	fail := errors.New("dxgi capture unavailable")
-	if createDXGIFactory1.Find() != nil || d3d11CreateDevice.Find() != nil {
-		return fail
-	}
-	var factory uintptr
-	if hr := call3(uintptr(createDXGIFactory1.Addr()), uintptr(unsafe.Pointer(&iidIDXGIFactory1)), uintptr(unsafe.Pointer(&factory)), 0); hr != 0 || factory == 0 {
-		return fail
-	}
-	defer call3(slot(factory, iUnknownRelease), factory, 0, 0)
-
-	var adapter uintptr
-	if hr := call6(slot(factory, idxgiFactory1EnumAdapters1), factory, 0, uintptr(unsafe.Pointer(&adapter)), 0, 0, 0); hr != 0 || adapter == 0 {
-		return fail
-	}
-	defer call3(slot(adapter, iUnknownRelease), adapter, 0, 0)
-
-	var output uintptr
-	if hr := call6(slot(adapter, idxgiAdapterEnumOutputs), adapter, 0, uintptr(unsafe.Pointer(&output)), 0, 0, 0); hr != 0 || output == 0 {
-		return fail
-	}
-	defer call3(slot(output, iUnknownRelease), output, 0, 0)
-
-	var desc dxgiOutputDesc
-	if hr := call3(slot(output, idxgiOutputGetDesc), output, uintptr(unsafe.Pointer(&desc)), 0); hr != 0 {
-		return fail
-	}
-	if desc.AttachedToDesktop == 0 {
-		return fail
-	}
-
-	var dev, ctx uintptr
-	featureLevel := d3d11FeatureLevel11_0
-	hr, _, _ := d3d11CreateDevice.Call(
-		adapter,
-		d3d11DriverTypeHardware,
-		0,
-		0,
-		uintptr(unsafe.Pointer(&featureLevel)),
-		1,
-		7, // D3D11_SDK_VERSION
-		uintptr(unsafe.Pointer(&dev)),
-		0,
-		uintptr(unsafe.Pointer(&ctx)),
-	)
-	if hr != 0 || dev == 0 || ctx == 0 {
-		return fail
-	}
-	// We hold the only references; make sure they are released on error.
-	release := func() {
-		if ctx != 0 {
-			v := *(*uintptr)(unsafe.Pointer(ctx))
-			call3(v+iUnknownRelease*ptrSize, ctx, 0, 0)
-		}
-		if dev != 0 {
-			v := *(*uintptr)(unsafe.Pointer(dev))
-			call3(v+iUnknownRelease*ptrSize, dev, 0, 0)
-		}
-	}
-	d.vdev = *(*uintptr)(unsafe.Pointer(dev))
-	d.vctx = *(*uintptr)(unsafe.Pointer(ctx))
-
-	var output1 uintptr
-	if hr := call6(slot(output, iUnknownQueryInterface), output, uintptr(unsafe.Pointer(&iidIDXGIOutput1)), uintptr(unsafe.Pointer(&output1)), 0, 0, 0); hr != 0 || output1 == 0 {
-		release()
-		return fail
-	}
-	defer call3(slot(output1, iUnknownRelease), output1, 0, 0)
-
-	var dup uintptr
-	if hr := call6(slot(output1, idxgiOutput1DuplicateOutput), output1, dev, uintptr(unsafe.Pointer(&dup)), 0, 0, 0); hr != 0 || dup == 0 {
-		release()
-		return fail
-	}
-	d.dup = dup
-	d.vdup = *(*uintptr)(unsafe.Pointer(dup))
-
-	var dupDesc dxgiOutduplDesc
-	if hr := call3(d.vdup+idxgiOutputDuplicationGetDesc*ptrSize, d.dup, uintptr(unsafe.Pointer(&dupDesc)), 0); hr != 0 {
-		release()
-		d.dispose()
-		return fail
-	}
-	d.w, d.h = int(dupDesc.Width), int(dupDesc.Height)
-
-	texDesc := d3d11Texture2DDesc{
-		Width:          dupDesc.Width,
-		Height:         dupDesc.Height,
-		MipLevels:      1,
-		ArraySize:      1,
-		Format:         dxgiFormatB8G8R8A8UNORM,
-		SampleCount:    1,
-		SampleQuality:  0,
-		Usage:          d3d11UsageStaging,
-		BindFlags:      0,
-		CPUAccessFlags: d3d11CpuAccessRead,
-		MiscFlags:      0,
-	}
-	var staging uintptr
-	if hr := call6(slot(dev, id3d11DeviceCreateTexture2D), dev, uintptr(unsafe.Pointer(&texDesc)), 0, uintptr(unsafe.Pointer(&staging)), 0, 0); hr != 0 || staging == 0 {
-		release()
-		d.dispose()
-		return fail
-	}
-	d.staging = staging
-	d.vstaging = *(*uintptr)(unsafe.Pointer(staging))
-	d.dev = dev
-	d.ctx = ctx
-	return nil
-}
-
-// grab copies the latest duplicated desktop frame into dst (BGRA, top-down,
-// dw*4). It returns true when the frame differs from the previous one. A
-// timeout with no new frame returns changed=false and no error, which lets the
-// caller keep pacing. Device-lost errors are returned so the caller can rebuild.
-func (d *dxgiCapturer) grab(dst []byte, dw, dh int) (bool, error) {
-	fail := errors.New("dxgi capture failed")
-	if !d.ok() || d.w != dw || d.h != dh {
-		if err := d.build(dw, dh); err != nil {
-			return false, err
-		}
-		d.prev = make([]byte, 0)
-	}
-
-	var info dxgiOutduplFrameInfo
-	var texRes uintptr
-	hr := call6(d.vdup+idxgiOutputDuplicationAcquireNextFrame*ptrSize, d.dup, 100, uintptr(unsafe.Pointer(&info)), uintptr(unsafe.Pointer(&texRes)), 0, 0)
-	if hr == dxgiErrorWaitTimeout {
-		return false, nil
-	}
-	if hr != 0 {
-		if hr == dxgiErrorAccessLost || hr == dxgiErrorSessionDisconnected {
-			d.dispose()
-		}
-		return false, fail
-	}
-	if texRes == 0 {
-		call3(d.vdup+idxgiOutputDuplicationReleaseFrame*ptrSize, d.dup, 0, 0)
-		return false, nil
-	}
-	vtexRes := *(*uintptr)(unsafe.Pointer(texRes))
-	defer call3(vtexRes+iUnknownRelease*ptrSize, texRes, 0, 0)
-
-	var tex uintptr
-	if hr := call6(vtexRes+iUnknownQueryInterface*ptrSize, texRes, uintptr(unsafe.Pointer(&iidID3D11Texture2D)), uintptr(unsafe.Pointer(&tex)), 0, 0, 0); hr != 0 || tex == 0 {
-		call3(d.vdup+idxgiOutputDuplicationReleaseFrame*ptrSize, d.dup, 0, 0)
-		return false, fail
-	}
-	vtex := *(*uintptr)(unsafe.Pointer(tex))
-	defer call3(vtex+iUnknownRelease*ptrSize, tex, 0, 0)
-
-	call6(d.vctx+id3d11DeviceContextCopyResource*ptrSize, d.ctx, d.staging, tex, 0, 0, 0)
-	call3(d.vdup+idxgiOutputDuplicationReleaseFrame*ptrSize, d.dup, 0, 0)
-
-	var mapped d3d11MappedSubresource
-	if hr := call6(d.vctx+id3d11DeviceContextMap*ptrSize, d.ctx, d.staging, 0, d3d11MapRead, 0, uintptr(unsafe.Pointer(&mapped))); hr != 0 {
-		return false, fail
-	}
-	defer call6(d.vctx+id3d11DeviceContextUnmap*ptrSize, d.ctx, d.staging, 0, 0, 0, 0)
-
-	stride := int(mapped.RowPitch)
-	if stride == 0 || mapped.Data == 0 {
-		return false, fail
-	}
-	row := dw * 4
-	if stride < row {
-		row = stride
-	}
-	changed := false
-	src := unsafe.Slice((*byte)(unsafe.Pointer(mapped.Data)), stride*dh)
-	for y := 0; y < dh; y++ {
-		a := dst[y*row : y*row+row]
-		b := src[y*stride : y*stride+row]
-		if !changed && !bytes.Equal(a, b) {
-			changed = true
-		}
-		copy(a, b)
-	}
-	if !changed {
-		return false, nil
-	}
-	d.prev = append(d.prev[:0], dst...)
-	return true, nil
-}
-
 func setDPI() {
 	dpi := user.NewProc("SetProcessDpiAwarenessContext")
 	if dpi.Find() != nil {
@@ -711,11 +378,10 @@ type capturer struct {
 	src, dst, bitmap, old uintptr
 	pixel                 *byte
 	w, h, dw, dh          int
-	maxW, maxH            int          // the largest picture sent; 0 means the default
-	prev                  []byte       // BGRA of the last frame reported
-	img                   *image.RGBA  // RGBA of the last frame reported
-	dx                    dxCapturer   // Direct3D9 fallback path (see grabDX)
-	dxgi                  dxgiCapturer // DXGI Desktop Duplication preferred path
+	maxW, maxH            int         // the largest picture sent; 0 means the default
+	prev                  []byte      // BGRA of the last frame reported
+	img                   *image.RGBA // RGBA of the last frame reported
+	dx                    dxCapturer  // Direct3D9 fallback path (see grabDX)
 }
 
 func newCapturer() *capturer { return &capturer{} }
@@ -880,57 +546,8 @@ func (c *capturer) grabDX() (*image.RGBA, int, int, []image.Rectangle, error) {
 	return c.img, w, h, rects, nil
 }
 
-// grabDXGI is the preferred capture path for fullscreen/protected desktops.
-// It returns the shared frame, the real screen size, and the changed regions.
-func (c *capturer) grabDXGI() (*image.RGBA, int, int, []image.Rectangle, error) {
-	fail := errors.New("could not capture the primary screen")
-	w, h := metric(0), metric(1)
-	if w <= 0 || h <= 0 || w > 32768 || h > 32768 {
-		return nil, 0, 0, nil, fail
-	}
-	fresh := false
-	if c.bitmap == 0 || w != c.w || h != c.h {
-		if err := c.setup(w, h); err != nil {
-			return nil, 0, 0, nil, err
-		}
-		fresh = true
-	}
-	bgra := unsafe.Slice(c.pixel, c.dw*c.dh*4)
-	full := image.Rect(0, 0, c.dw, c.dh)
-	changed, err := c.dxgi.grab(bgra, c.dw, c.dh)
-	if err != nil {
-		return nil, 0, 0, nil, err
-	}
-	var rects []image.Rectangle
-	if fresh || c.img == nil {
-		c.prev = make([]byte, len(bgra))
-		copy(c.prev, bgra)
-		c.img = image.NewRGBA(full)
-		rects = []image.Rectangle{full}
-	} else if !changed {
-		return c.img, w, h, nil, nil
-	} else {
-		rects = dirtyRects(c.prev, bgra, c.dw, c.dh)
-	}
-	stride := c.dw * 4
-	for _, r := range rects {
-		for y := r.Min.Y; y < r.Max.Y; y++ {
-			from, to := y*stride+r.Min.X*4, y*stride+r.Max.X*4
-			copy(c.prev[from:to], bgra[from:to])
-			src, dst := bgra[from:to], c.img.Pix[from:to]
-			for i := 0; i < len(src); i += 4 {
-				dst[i], dst[i+1], dst[i+2], dst[i+3] = src[i+2], src[i+1], src[i], 255
-			}
-		}
-	}
-	return c.img, w, h, rects, nil
-}
-
-// releaseDX frees the Direct3D objects held by the fallback paths.
-func (c *capturer) releaseDX() {
-	c.dx.dispose()
-	c.dxgi.dispose()
-}
+// releaseDX frees the Direct3D objects held by the fallback path.
+func (c *capturer) releaseDX() { c.dx.dispose() }
 
 // encodeJPEG encodes img (or a region of it) at quality, lowering quality
 // until it fits in limit bytes. Colour keeps full resolution (4:4:4) unless

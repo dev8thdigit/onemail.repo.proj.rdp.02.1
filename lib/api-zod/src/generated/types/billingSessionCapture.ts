@@ -15,6 +15,5 @@ export type BillingSessionCapture = typeof BillingSessionCapture[keyof typeof Bi
 
 export const BillingSessionCapture = {
   gdi: 'gdi',
-  dxgi: 'dxgi',
   d3d9: 'd3d9',
 } as const;
