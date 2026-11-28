@@ -70,15 +70,18 @@ jobs:
           mkdir -p "$(dirname windows-host/release.json)"
           if [[ -f windows-host/release.json ]]; then
             build_number="$(jq -r '.buildNumber // 0' windows-host/release.json)"
+            changes="$(jq -c '.changes // []' windows-host/release.json)"
           else
             build_number=0
+            changes='[]'
           fi
           build_number=$((build_number + 1))
           jq -n \
             --arg exeVersion "$exe_version" \
             --arg lastUpdated "$now" \
             --argjson buildNumber "$build_number" \
-            '{buildNumber: $buildNumber, exeVersion: $exeVersion, lastUpdated: $lastUpdated}' \
+            --argjson changes "$changes" \
+            '{buildNumber: $buildNumber, exeVersion: $exeVersion, lastUpdated: $lastUpdated, changes: $changes}' \
             > windows-host/release.json
           git add windows-host/release.json
           git commit -m "chore(release): bump build ${build_number} for ${exe_version} [skip ci]" || true

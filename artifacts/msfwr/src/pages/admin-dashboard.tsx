@@ -254,7 +254,7 @@ export function BuildInfoPanel({ release }: { release: UseQueryResult<ReleaseInf
   if (release.isError) return <Card title="Build information" icon={CalendarClock}><Empty text="Could not load build information." /></Card>;
   const r = release.data;
   const lastUpdated = r.lastUpdated ? new Date(r.lastUpdated) : null;
-  const changes = [...r.changes].sort((a, b) => new Date(b.at).getTime() - new Date(a.at).getTime());
+  const changes = [...(r.changes ?? [])].sort((a, b) => new Date(b.at).getTime() - new Date(a.at).getTime());
   return (
     <Card title="Build information" icon={CalendarClock}
       action={<button type="button" onClick={() => release.refetch()} className="flex items-center gap-1.5 text-xs font-semibold text-muted-foreground hover:text-foreground"><RefreshCw className="h-3.5 w-3.5" /> Refresh</button>}>
