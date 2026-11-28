@@ -463,6 +463,48 @@ export interface AdminSession {
   liveAt?: number;
 }
 
+export type BillingSessionMode = typeof BillingSessionMode[keyof typeof BillingSessionMode];
+
+
+export const BillingSessionMode = {
+  unattended: 'unattended',
+  attended: 'attended',
+  link: 'link',
+} as const;
+
+/**
+ * Screen-capture path the host reported via X-Msfwr-Capture during this session. Null for sessions recorded before capture telemetry existed.
+ * @nullable
+ */
+export type BillingSessionCapture = typeof BillingSessionCapture[keyof typeof BillingSessionCapture] | null;
+
+
+export const BillingSessionCapture = {
+  gdi: 'gdi',
+  d3d9: 'd3d9',
+} as const;
+
+export interface BillingSession {
+  id: string;
+  sessionId?: string;
+  /** @nullable */
+  accountId?: string | null;
+  raId?: string;
+  pcName?: string;
+  mode: BillingSessionMode;
+  operator: string;
+  startedAt: number;
+  endedAt: number;
+  durationMs: number;
+  /** @minimum 0 */
+  viewers: number;
+  /**
+     * Screen-capture path the host reported via X-Msfwr-Capture during this session. Null for sessions recorded before capture telemetry existed.
+     * @nullable
+     */
+  capture?: BillingSessionCapture;
+}
+
 export type AdminOverviewActivityItem = {
   at: number;
   kind: string;

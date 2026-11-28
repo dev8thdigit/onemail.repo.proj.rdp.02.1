@@ -97,6 +97,8 @@ router.post("/call", async (req, res) => {
     if (!gate.ok) { res.status(402).json({ error: gate.message, subStatus: gate.status, reason: gate.reason }); return; }
   }
   const fresh = !s.call || s.call.until <= Date.now() || s.call.ra !== ra;
+  const capture = captureOf(req);
+  if (capture) s.capture = capture;
   if (!store.call(s, body.data.name ?? "", undefined, ra)) { res.status(409).json({error: "Only a waiting host can initiate."}); return; }
   if (fresh) activity.add("request", `${s.call?.name || "A PC"} asked IT to connect${ra ? ` (${formatRaId(ra)})` : ""}`);
   res.sendStatus(204);
@@ -281,6 +283,13 @@ function sequenceOf(req: Request) {
   return value && /^\d{1,9}$/.test(value) ? Number(value) : undefined;
 }
 
+// The screen-capture path a host reports (gdi or d3d9). Unknown values are
+// ignored so newer hosts cannot break an older relay.
+function captureOf(req: Request): "gdi" | "d3d9" | undefined {
+  const value = req.get("x-msfwr-capture");
+  return value === "gdi" || value === "d3d9" ? value : undefined;
+}
+
 // How long one streaming response lasts before the client opens the next,
 // and how often it carries a heartbeat (which also keeps the peer counted
 // as connected).
@@ -357,6 +366,8 @@ router.post("/tick",
     }
     const events = req.get("x-msfwr-events") === "1";
     const seq = sequenceOf(req);
+    const capture = captureOf(req);
+    if (capture) s.capture = capture;
     const reply = seq === undefined ? store.tick(s, frame, events) : store.tickInOrder(s, seq, frame, events);
     // "pipeline": the host may number its ticks and keep several in flight.
     // "quality": the picture quality the viewer asked for.

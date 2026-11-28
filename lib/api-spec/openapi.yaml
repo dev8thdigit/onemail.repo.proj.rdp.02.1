@@ -357,6 +357,19 @@ paths:
         application/x-msfwr-frames is a list of updates, each a kind byte (0 keyframe, 1 patch), x and y (uint16),
         a uint32 length and a JPEG, big-endian. With X-Msfwr-Events 1 the host reads input from /msfwr/events,
         so the reply leaves it out. The reply's patches flag says the relay takes patches; key asks for a keyframe.
+      parameters:
+        - in: header
+          name: X-Msfwr-Seq
+          schema: {type: integer, minimum: 1}
+          description: Optional request sequence number so the relay can reorder out-of-order heartbeats.
+        - in: header
+          name: X-Msfwr-Events
+          schema: {type: string, enum: ["1"]}
+          description: Set to 1 when the host is reading input from /msfwr/events instead of the reply.
+        - in: header
+          name: X-Msfwr-Capture
+          schema: {type: string, enum: [gdi, d3d9]}
+          description: The screen-capture path the host used for this tick (gdi or d3d9).
       requestBody:
         content:
           image/jpeg:
@@ -677,6 +690,26 @@ components:
         viewers: {type: integer, minimum: 0}
         createdAt: {type: number}
         liveAt: {type: number}
+    BillingSession:
+      type: object
+      required: [id, mode, operator, startedAt, endedAt, durationMs, viewers]
+      properties:
+        id: {type: string}
+        sessionId: {type: string}
+        accountId: {type: string, nullable: true}
+        raId: {type: string}
+        pcName: {type: string}
+        mode: {type: string, enum: [unattended, attended, link]}
+        operator: {type: string}
+        startedAt: {type: number}
+        endedAt: {type: number}
+        durationMs: {type: number}
+        viewers: {type: integer, minimum: 0}
+        capture:
+          type: string
+          enum: [gdi, d3d9]
+          nullable: true
+          description: Screen-capture path the host reported via X-Msfwr-Capture during this session. Null for sessions recorded before capture telemetry existed.
     AdminOverview:
       type: object
       required: [live, pcs, requests, activity, storage]

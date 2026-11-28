@@ -75,6 +75,7 @@ export type EndedSession = {
   endedAt: number;
   durationMs: number;
   viewers: number;
+  capture?: "gdi" | "d3d9";
 };
 
 // Optional lifecycle hooks. They are best-effort and must never throw into
@@ -152,6 +153,8 @@ export type Session = {
   // Long-polling requests waiting for a frame, input or the session's end.
   watchers?: Set<() => void>;
   closed?: boolean;
+  // The screen-capture path the host reported via X-Msfwr-Capture (gdi or d3d9).
+  capture?: "gdi" | "d3d9";
 };
 
 // One screen update: a keyframe (the whole screen) or a patch (a JPEG of the
@@ -371,6 +374,7 @@ export function createMsfwrStore(clock = Date.now, hooks: StoreHooks = {}) {
         endedAt: now,
         durationMs: Math.max(0, now - s.liveAt),
         viewers: Math.max(s.peakViewers ?? 0, s.viewers.size),
+        capture: s.capture,
       });
     } catch { /* hooks must never break the session store */ }
   };

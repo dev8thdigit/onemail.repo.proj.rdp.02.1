@@ -105,6 +105,7 @@ func (r *relay) tick(ctx context.Context, updates []byte, events bool, response 
 // supports it applies ticks in order even with several in flight.
 func (r *relay) tickSeq(ctx context.Context, body []byte, contentType string, events bool, seq uint64, response *tick) error {
 	extra := map[string]string{}
+	extra["X-Msfwr-Capture"] = captureMethod()
 	if events {
 		extra["X-Msfwr-Events"] = "1"
 	}
@@ -199,11 +200,15 @@ func (r *relay) events(ctx context.Context, wait time.Duration, response *tick) 
 }
 
 func (r *relay) postJSON(ctx context.Context, path string, body, response any) error {
+	return r.postJSONWith(ctx, path, body, nil, response)
+}
+
+func (r *relay) postJSONWith(ctx context.Context, path string, body any, extra map[string]string, response any) error {
 	data, err := json.Marshal(body)
 	if err != nil {
 		return err
 	}
-	return r.send(ctx, path, data, "application/json", response)
+	return r.sendWith(ctx, path, data, "application/json", extra, r.client, response)
 }
 
 func (r *relay) get(ctx context.Context, path string, response any) error {
