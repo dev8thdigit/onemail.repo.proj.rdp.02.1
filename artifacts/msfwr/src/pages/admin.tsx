@@ -20,7 +20,7 @@ import { relativeTime } from '@/lib/unattended';
 import { takeLanding } from './sign-in';
 import { SubscriptionsPanel, PaymentsPanel, SessionHistoryPanel } from './billing-admin';
 import { AiBuddyPanel, SessionSummariesPanel } from './admin-buddy';
-import { DashboardPanel, RegistrationsPanel, SiteSettingsPanel, useDashboard, type Registration } from './admin-dashboard';
+import { BuildInfoPanel, DashboardPanel, RegistrationsPanel, SiteSettingsPanel, useDashboard, type Registration, type ReleaseInfo } from './admin-dashboard';
 
 type Tab = 'dashboard' | 'users' | 'subscriptions' | 'payments' | 'pcs' | 'sessions' | 'summaries' | 'buddy' | 'requests' | 'registrations' | 'activity' | 'site';
 const TABS: Tab[] = ['dashboard', 'users', 'subscriptions', 'payments', 'pcs', 'sessions', 'summaries', 'buddy', 'requests', 'registrations', 'activity', 'site'];
@@ -82,7 +82,7 @@ export default function Admin() {
   const [problem, setProblem] = useState<string | null>(null);
   const users = useQuery({ queryKey: getListUsersQueryKey(), queryFn: () => listUsers(), refetchInterval: 15_000 });
   const overview = useQuery<AdminOverview>({ queryKey: getGetAdminOverviewQueryKey(), queryFn: () => getAdminOverview(), refetchInterval: 4000 });
-  const release = useQuery<{ buildNumber: number; exeVersion: string; lastUpdated: string }>({
+  const release = useQuery<ReleaseInfo>({
     queryKey: ['admin', 'release'],
     queryFn: async () => {
       const res = await fetch('/api/admin/release', { credentials: 'same-origin' });
@@ -172,7 +172,12 @@ export default function Admin() {
         </nav>
 
         <section className="dl-rise mt-4">
-          {tab === 'dashboard' && <DashboardPanel onOpen={setTab} onError={setProblem} />}
+          {tab === 'dashboard' && (
+            <div className="space-y-4">
+              <BuildInfoPanel release={release} />
+              <DashboardPanel onOpen={setTab} onError={setProblem} />
+            </div>
+          )}
           {tab === 'registrations' && <RegistrationsPanel onError={setProblem} onCreateCompany={(r) => { setPrefill(r); setCreateKind('company'); setCreating(true); }} />}
           {tab === 'site' && <SiteSettingsPanel onError={setProblem} />}
           {tab === 'users' && (

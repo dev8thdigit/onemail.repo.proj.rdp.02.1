@@ -361,14 +361,24 @@ const releaseCandidates = [
   path.resolve(__releaseDir, "..", "..", "windows-host", "release.json"),
   path.resolve(__releaseDir, "release.json"),
 ];
-async function readRelease() {
+type ReleaseChange = { description: string; at: string };
+type ReleaseInfo = { buildNumber: number; exeVersion: string; lastUpdated: string; changes: ReleaseChange[] };
+async function readRelease(): Promise<ReleaseInfo> {
   for (const p of releaseCandidates) {
     try {
       const raw = await readFile(p, "utf-8");
-      return JSON.parse(raw) as { buildNumber: number; exeVersion: string; lastUpdated: string };
+      const parsed = JSON.parse(raw) as Partial<ReleaseInfo>;
+      return {
+        buildNumber: typeof parsed.buildNumber === "number" ? parsed.buildNumber : 0,
+        exeVersion: typeof parsed.exeVersion === "string" ? parsed.exeVersion : "—",
+        lastUpdated: typeof parsed.lastUpdated === "string" ? parsed.lastUpdated : "",
+        changes: Array.isArray(parsed.changes) ? parsed.changes.filter((c): c is ReleaseChange =>
+          typeof c.description === "string" && typeof c.at === "string"
+        ) : [],
+      };
     } catch { /* try next candidate */ }
   }
-  return { buildNumber: 0, exeVersion: "—", lastUpdated: "" };
+  return { buildNumber: 0, exeVersion: "—", lastUpdated: "", changes: [] };
 }
 router.get("/release", async (_req, res) => {
   res.json(await readRelease());

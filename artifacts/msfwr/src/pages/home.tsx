@@ -1036,11 +1036,17 @@ function DownloadView({ installer, relay }: { installer: string; relay: string }
         <a href={installer} download data-testid="link-download"
           className="mt-6 flex items-center justify-between rounded-xl bg-foreground px-5 py-3.5 font-bold text-background transition-transform active:scale-[0.99]">
           <span className="flex items-center gap-2"><Download className="h-4 w-4" /> Download for Windows</span>
-          <span data-testid="text-installer-version" className="font-mono text-[11px] opacity-70">{release ? `${release} · x64 .exe` : 'x64 .exe'}</span>
+          <span data-testid="text-installer-version" className="font-mono text-[11px] opacity-70">x64 .exe</span>
         </a>
-        {published && <p data-testid="text-installer-updated" className="mt-2 text-right font-mono text-[11px] text-muted-foreground">
-          Last updated {published.toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })}
-        </p>}
+        {release && (
+          <div className="mt-4 flex items-center gap-3 rounded-xl border border-foreground/10 bg-muted/60 px-4 py-3">
+            <span className="grid h-8 w-8 place-items-center rounded-lg bg-emerald-500/12 text-emerald-700"><Check className="h-4 w-4" /></span>
+            <div className="min-w-0 flex-1">
+              <p className="text-sm font-semibold">Latest release: <span data-testid="text-installer-release">{release}</span></p>
+              {published && <p data-testid="text-installer-updated" className="text-xs text-muted-foreground">Released on {published.toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })}</p>}
+            </div>
+          </div>
+        )}
         <p className="mt-6 font-mono text-[11px] uppercase tracking-widest text-muted-foreground">Relay URL — paste into the app</p>
         <div className="mt-2 flex items-stretch overflow-hidden rounded-xl border bg-muted">
           <code data-testid="text-relay" className="min-w-0 flex-1 truncate px-3 py-2.5 font-mono text-sm">{relay || 'Open WINRSS.net over HTTPS'}</code>

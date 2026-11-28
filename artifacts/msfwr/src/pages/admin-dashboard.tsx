@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useQuery, useQueryClient, type UseQueryResult } from '@tanstack/react-query';
 import {
   AlertTriangle, BadgeCheck, Building2, CalendarClock, Check, ClipboardList, ImageIcon, IndianRupee, Inbox, Laptop, Mail, MessageSquare, MonitorPlay,
   Phone, RefreshCw, Save, Send, Settings2, Trash2, Upload, X,
@@ -237,6 +237,60 @@ export function DashboardPanel({ onOpen, onError }: { onOpen: (tab: string) => v
         )}
       </Card>
     </div>
+  );
+}
+
+export type ReleaseInfo = {
+  buildNumber: number;
+  exeVersion: string;
+  lastUpdated: string;
+  changes: { description: string; at: string }[];
+};
+
+export function BuildInfoPanel({ release }: { release: UseQueryResult<ReleaseInfo, Error> }) {
+  const [now, setNow] = useState(Date.now);
+  useEffect(() => { const id = window.setInterval(() => setNow(Date.now()), 5000); return () => window.clearInterval(id); }, []);
+  if (release.isPending) return <Card title="Build information" icon={CalendarClock}><Empty text="Loading build information…" /></Card>;
+  if (release.isError) return <Card title="Build information" icon={CalendarClock}><Empty text="Could not load build information." /></Card>;
+  const r = release.data;
+  const lastUpdated = r.lastUpdated ? new Date(r.lastUpdated) : null;
+  const changes = [...r.changes].sort((a, b) => new Date(b.at).getTime() - new Date(a.at).getTime());
+  return (
+    <Card title="Build information" icon={CalendarClock}
+      action={<button type="button" onClick={() => release.refetch()} className="flex items-center gap-1.5 text-xs font-semibold text-muted-foreground hover:text-foreground"><RefreshCw className="h-3.5 w-3.5" /> Refresh</button>}>
+      <div className="grid gap-3 sm:grid-cols-3">
+        <div className="rounded-xl bg-muted/60 px-3 py-2">
+          <p className="text-xs text-muted-foreground">Build number</p>
+          <p className="text-lg font-bold tabular-nums" data-testid="build-info-build">{r.buildNumber || '—'}</p>
+        </div>
+        <div className="rounded-xl bg-muted/60 px-3 py-2">
+          <p className="text-xs text-muted-foreground">EXE version</p>
+          <p className="text-lg font-bold tabular-nums" data-testid="build-info-version">{r.exeVersion || '—'}</p>
+        </div>
+        <div className="rounded-xl bg-muted/60 px-3 py-2">
+          <p className="text-xs text-muted-foreground">Last updated</p>
+          <p className="text-lg font-bold tabular-nums" data-testid="build-info-updated">{lastUpdated && !Number.isNaN(lastUpdated.getTime()) ? lastUpdated.toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' }) : '—'}</p>
+        </div>
+      </div>
+      {changes.length > 0 && (
+        <div className="mt-4">
+          <p className="mb-2 text-xs font-semibold text-muted-foreground">Recent changes</p>
+          <ul className="space-y-2">
+            {changes.map((c, i) => {
+              const at = new Date(c.at);
+              const latest = i === 0;
+              return (
+                <li key={`${c.at}-${i}`} data-testid={`build-info-change-${i}`}
+                  className={`rounded-xl border px-3 py-2 text-sm ${latest ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-800' : 'border-foreground/10 bg-card/60'}`}>
+                  <p className="font-semibold">{c.description}</p>
+                  <p className="mt-0.5 text-xs text-muted-foreground">{!Number.isNaN(at.getTime()) ? at.toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' }) : c.at}</p>
+                </li>
+              );
+            })}
+          </ul>
+        </div>
+      )}
+    </Card>
   );
 }
 
