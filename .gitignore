@@ -60,3 +60,6 @@ dist
 # Relay login accounts saved locally (MSFWR_DATA_DIR default)
 .data/
 artifacts/api-server/.data/
+
+# Local build toolchains (e.g. portable NSIS)
+.toolchain/
