@@ -233,6 +233,8 @@ func runUnattended(configPath string, config unattendedConfig, announce, openWin
 	disabling := false
 	var sessions sessionLog
 	var panel *controlPanel
+	panelStart := time.Now()
+	lastErrText, lastTickText := "", ""
 	tray := notifyIconData{id: 1, flags: 0x1 | 0x2 | 0x4, callback: trayMessage} // NIF_MESSAGE|NIF_ICON|NIF_TIP
 	tray.size = uint32(unsafe.Sizeof(tray))
 	current := func() look {
@@ -509,6 +511,14 @@ func runUnattended(configPath string, config unattendedConfig, announce, openWin
 						changed = true
 						continue
 					}
+					if next.lastErr {
+						lastErrText = next.errText
+						changed = true
+					}
+					if next.tickState {
+						lastTickText = next.tickText
+						changed = true
+					}
 					switch {
 					case next.state == "connected" && state != "connected":
 						connections++
@@ -602,6 +612,9 @@ func runUnattended(configPath string, config unattendedConfig, announce, openWin
 			diagSwitches:        diagPathSwitches,
 			frameRate:           fmt.Sprintf("%d frames produced", diagFramesProduced.Load()),
 			uptime:              uptime,
+			lastRelayError:      lastErrText,
+			lastTickState:       lastTickText,
+			processStart:        panelStart,
 		}
 	})
 	if openWindow && panel != nil {

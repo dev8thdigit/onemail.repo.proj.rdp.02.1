@@ -48,10 +48,14 @@ func main() {
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
 	setDPI()
+	Info("WINRSS.net host starting: version=%s args=%v", versionText(), os.Args[1:])
 	err := startHost()
 	if err != nil {
+		Error("host exited with error: %v", err)
 		user.NewProc("MessageBoxW").Call(0, uintptr(unsafe.Pointer(textPtr(err.Error()))),
 			uintptr(unsafe.Pointer(textPtr("WINRSS.net"))), 0x10)
+	} else {
+		Info("WINRSS.net host exiting normally")
 	}
 }
 
@@ -95,15 +99,19 @@ func startHost() error {
 		_, _, _ = applyProvisioning(cfg, path)
 	}
 	if path != "" {
-		if config, ok, _ := loadUnattended(path); ok {
+		if config, ok, err := loadUnattended(path); ok {
+			Info("unattended config loaded from %s: relay=%s ra=%s", path, config.Relay, formatRA(config.RA))
 			// Opened from Start: show the Msfwr window. Started at sign-in:
 			// stay in the notification area until the user opens it.
 			return runUnattended(path, config, false, !atSignIn)
+		} else if err != nil {
+			Warn("could not load unattended config from %s: %v", path, err)
 		}
 	}
 	if atSignIn {
 		// Started at sign-in, but unattended access was turned off or its
 		// settings are gone: clean up quietly instead of opening a window.
+		Info("sign-in start with no unattended config; removing autostart")
 		return setAutostart(false)
 	}
 	switchTo, err := runClient(path)

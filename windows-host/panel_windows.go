@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strings"
 	"syscall"
+	"time"
 	"unsafe"
 )
 
@@ -52,6 +53,11 @@ type panelView struct {
 	diagGdiStill, diagDxStill, diagDxgiStill int
 	diagBlackSuppressed, diagSwitches        int
 	frameRate, uptime                        string
+
+	// Diagnostics extras to debug connection failures.
+	lastRelayError string
+	lastTickState  string
+	processStart   time.Time
 }
 
 // controlPanel is the Msfwr window: status, access code, controls, active
@@ -417,8 +423,18 @@ func (p *controlPanel) formatDiagnostics(v panelView) string {
 	b.WriteString("\r\n")
 	b.WriteString("Session\r\n")
 	b.WriteString(fmt.Sprintf("  State:       %s\r\n", v.state))
+	b.WriteString(fmt.Sprintf("  Last tick:   %s\r\n", v.lastTickState))
 	b.WriteString(fmt.Sprintf("  Frame rate:  %s\r\n", v.frameRate))
 	b.WriteString(fmt.Sprintf("  Uptime:      %s\r\n", v.uptime))
+	if v.lastRelayError != "" {
+		b.WriteString(fmt.Sprintf("  Last error:  %s\r\n", v.lastRelayError))
+	}
+	b.WriteString("\r\n")
+	b.WriteString("Process\r\n")
+	if !v.processStart.IsZero() {
+		b.WriteString(fmt.Sprintf("  Started:     %s ago\r\n", formatDuration(time.Since(v.processStart))))
+	}
+	b.WriteString(fmt.Sprintf("  Version:     %s\r\n", versionText()))
 	b.WriteString("\r\n")
 	b.WriteString("Log file\r\n")
 	if path := logPath(); path != "" {

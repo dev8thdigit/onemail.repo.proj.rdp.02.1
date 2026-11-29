@@ -692,6 +692,12 @@ type unattendedUpdate struct {
 	// ra updates report what the relay knows about the RA ID.
 	ra               bool
 	raStatus, raName string
+	// lastErr reports the most recent relay/session failure for the diagnostics tab.
+	lastErr bool
+	errText string
+	// tickState reports the last state returned by a tick for the diagnostics tab.
+	tickState bool
+	tickText  string
 }
 
 // callTTL matches callTTL in artifacts/api-server/src/lib/msfwr.ts.
@@ -709,6 +715,7 @@ const callTTL = 2 * time.Minute
 func serveUnattended(ctx context.Context, origin, key, name, license, linksPath string, raOf func() string, reregister, stopSession, initiate <-chan struct{}, updates chan<- unattendedUpdate) {
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
+	Info("serveUnattended starting: relay=%s pc=%s ra=%s license=%t", origin, name, formatRA(raOf()), license != "")
 	backoff := 2 * time.Second
 	pause := func(d time.Duration) bool {
 		t := time.NewTimer(d)
@@ -726,6 +733,7 @@ func serveUnattended(ctx context.Context, origin, key, name, license, linksPath 
 	for ctx.Err() == nil {
 		if !onDefaultDesktop() {
 			callUntil = time.Time{}
+			Info("Windows not on Default desktop; pausing unattended loop")
 			updates <- unattendedUpdate{state: "locked", text: "Windows is locked. Remote access resumes after you sign in."}
 			if !pause(3 * time.Second) {
 				return
@@ -734,6 +742,7 @@ func serveUnattended(ctx context.Context, origin, key, name, license, linksPath 
 		}
 		served, err := unattendedRound(ctx, origin, key, name, license, raOf(), linksPath, reregister, stopSession, initiate, &callUntil, updates)
 		if ctx.Err() != nil {
+			Info("serveUnattended context done: %v", ctx.Err())
 			return
 		}
 		if served || err != nil {
@@ -743,6 +752,9 @@ func serveUnattended(ctx context.Context, origin, key, name, license, linksPath 
 			text := "Remote session ended. Ready for the next connection."
 			if err != nil && !errors.Is(err, context.Canceled) {
 				text = "Remote session ended: " + err.Error()
+				Info("session finished: served=true err=%v", err)
+			} else {
+				Info("session finished normally")
 			}
 			updates <- unattendedUpdate{state: "ready", text: text}
 			backoff = 2 * time.Second
@@ -755,13 +767,15 @@ func serveUnattended(ctx context.Context, origin, key, name, license, linksPath 
 		// A subscription refusal is not a lost relay: show why and wait,
 		// without a tight retry. The relay re-checks on the next round.
 		if text, blocked := subscriptionBlocked(err); blocked {
-			updates <- unattendedUpdate{state: "offline", text: text}
+			Warn("subscription blocked: %s", text)
+			updates <- unattendedUpdate{state: "offline", text: text, lastErr: true, errText: text}
 			if !pause(30 * time.Second) {
 				return
 			}
 			continue
 		}
-		updates <- unattendedUpdate{state: "offline", text: "Cannot reach the relay (" + err.Error() + "). Retrying…"}
+		Error("unattended round failed: %v", err)
+		updates <- unattendedUpdate{state: "offline", text: "Cannot reach the relay (" + err.Error() + "). Retrying…", lastErr: true, errText: err.Error()}
 		if !pause(backoff) {
 			return
 		}
@@ -779,16 +793,21 @@ func serveUnattended(ctx context.Context, origin, key, name, license, linksPath 
 func unattendedRound(parent context.Context, origin, key, name, license, ra, linksPath string, reregister, stopSession, initiate <-chan struct{}, callUntil *time.Time, updates chan<- unattendedUpdate) (served bool, err error) {
 	r, err := newRelay(origin)
 	if err != nil {
+		Error("invalid relay origin %q: %v", origin, err)
 		return false, err
 	}
+	Info("registering with relay: %s", origin)
 	var invitation invite
 	body := standingBody(unattendedConfig{Key: key, RA: ra, License: license}, name)
 	if err := r.postJSONWith(parent, "standing", body, map[string]string{"X-Msfwr-Capture": captureMethod()}, &invitation); err != nil {
+		Error("standing registration failed: %v", err)
 		return false, err
 	}
 	if invitation.Code != standingCode(key) || !tokenFormat.MatchString(invitation.Token) {
+		Error("relay returned invalid registration: code=%q token=%t", invitation.Code, invitation.Token != "")
 		return false, errors.New("relay returned an invalid registration")
 	}
+	Info("registration ok: code=%s raStatus=%s raName=%q", invitation.Code, invitation.RaStatus, invitation.RaName)
 	updates <- unattendedUpdate{ra: true, raStatus: invitation.RaStatus, raName: invitation.RaName}
 	r.token = invitation.Token
 	defer func() {
@@ -843,16 +862,24 @@ func unattendedRound(parent context.Context, origin, key, name, license, ra, lin
 	for time.Now().Before(refresh) {
 		var reply tick
 		if err := r.post(parent, "tick", nil, &reply); err != nil {
+			Error("tick failed during unattended wait: %v", err)
+			updates <- unattendedUpdate{tickState: true, tickText: "tick error: " + err.Error()}
 			return false, err
 		}
 		switch reply.State {
 		case "waiting":
+			updates <- unattendedUpdate{tickState: true, tickText: "waiting"}
 			if !callUntil.IsZero() && time.Now().After(*callUntil) {
 				*callUntil = time.Time{}
+				Info("initiate request expired")
 				updates <- unattendedUpdate{state: "ready", text: "No one accepted the request. Select Initiate to ask again."}
 			}
 		case "live":
+			Info("viewer joined, state=live")
+			updates <- unattendedUpdate{tickState: true, tickText: "live"}
 			if !onDefaultDesktop() {
+				Warn("viewer joined but Windows is not on Default desktop; refusing stream")
+				updates <- unattendedUpdate{lastErr: true, errText: "Windows not on Default desktop when viewer joined"}
 				return false, nil
 			}
 			ctx, cancel := context.WithCancel(parent)
@@ -865,10 +892,12 @@ func unattendedRound(parent context.Context, origin, key, name, license, ra, lin
 					case <-ctx.Done():
 						return
 					case <-stopSession:
+						Info("stop session requested")
 						cancel()
 						return
 					case <-t.C:
 						if stopPressed() {
+							Info("stop key pressed")
 							cancel()
 							return
 						}
@@ -877,8 +906,11 @@ func unattendedRound(parent context.Context, origin, key, name, license, ra, lin
 			}()
 			*callUntil = time.Time{}
 			updates <- unattendedUpdate{state: "connected", text: "IT can view and control this PC. Press Ctrl+2 or F12 to stop."}
+			Info("starting stream for unattended session")
 			return true, stream(ctx, r)
 		default:
+			Error("relay returned unexpected state %q", reply.State)
+			updates <- unattendedUpdate{tickState: true, tickText: "unexpected state: " + reply.State}
 			return false, errors.New("relay returned an unexpected state")
 		}
 		select {
