@@ -63,3 +63,4 @@ artifacts/api-server/.data/
 
 # Local build toolchains (e.g. portable NSIS)
 .toolchain/
+*.tsbuildinfo
