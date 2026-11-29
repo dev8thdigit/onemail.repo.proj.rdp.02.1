@@ -368,8 +368,8 @@ paths:
           description: Set to 1 when the host is reading input from /msfwr/events instead of the reply.
         - in: header
           name: X-Msfwr-Capture
-          schema: {type: string, enum: [gdi, d3d9]}
-          description: The screen-capture path the host used for this tick (gdi or d3d9).
+          schema: {type: string, enum: [gdi, d3d9, dxgi]}
+          description: The screen-capture path the host used for this tick (gdi, d3d9, or dxgi).
       requestBody:
         content:
           image/jpeg:
@@ -707,7 +707,7 @@ components:
         viewers: {type: integer, minimum: 0}
         capture:
           type: string
-          enum: [gdi, d3d9]
+          enum: [gdi, d3d9, dxgi]
           nullable: true
           description: Screen-capture path the host reported via X-Msfwr-Capture during this session. Null for sessions recorded before capture telemetry existed.
     AdminOverview:

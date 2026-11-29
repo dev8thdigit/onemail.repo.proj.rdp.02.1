@@ -128,7 +128,7 @@ export type SessionRecord = {
   endedAt: number;
   durationMs: number;
   viewers: number;
-  capture: "gdi" | "d3d9" | null;
+  capture: "gdi" | "d3d9" | "dxgi" | null;
 };
 
 type BillingData = {

@@ -53,7 +53,7 @@ export type SessionMode = 'attended' | 'unattended' | 'link';
 export type SessionRecord = {
   id: string; accountId: string | null; raId: string; pcName: string; mode: SessionMode;
   operator: string; startedAt: number; endedAt: number; durationMs: number; viewers: number;
-  capture?: 'gdi' | 'd3d9' | null;
+  capture?: 'gdi' | 'd3d9' | 'dxgi' | null;
 };
 
 // --- API helper (cookie session, same origin) ---
@@ -75,10 +75,14 @@ const dateFmt = (ms: number | null | undefined) =>
   ms ? new Date(ms).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' }) : '—';
 const INTERVAL_LABEL: Record<Interval, string> = { monthly: 'Monthly', quarterly: 'Quarterly', annual: 'Annual' };
 const MODE_LABEL: Record<SessionMode, string> = { attended: 'Attended', unattended: 'Unattended', link: 'Remote URL' };
-const CAPTURE_LABEL: Record<'gdi' | 'd3d9', string> = { gdi: 'GDI', d3d9: 'D3D9' };
-const captureBadge = (capture: 'gdi' | 'd3d9' | null | undefined) => {
+const CAPTURE_LABEL: Record<'gdi' | 'd3d9' | 'dxgi', string> = { gdi: 'GDI', d3d9: 'D3D9', dxgi: 'DXGI' };
+const captureBadge = (capture: 'gdi' | 'd3d9' | 'dxgi' | null | undefined) => {
   if (!capture) return <span className="text-muted-foreground">—</span>;
-  const accent = capture === 'd3d9' ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-900/30 dark:text-emerald-400' : 'bg-muted text-muted-foreground';
+  const accent = capture === 'dxgi'
+    ? 'bg-blue-100 text-blue-700 dark:bg-blue-900/30 dark:text-blue-400'
+    : capture === 'd3d9'
+    ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-900/30 dark:text-emerald-400'
+    : 'bg-muted text-muted-foreground';
   return <span className={`rounded-full px-2 py-0.5 text-[11px] font-semibold ${accent}`}>{CAPTURE_LABEL[capture]}</span>;
 };
 const dateTimeFmt = (ms: number) =>
