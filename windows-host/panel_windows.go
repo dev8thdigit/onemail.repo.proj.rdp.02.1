@@ -52,6 +52,7 @@ type panelView struct {
 	capture  string
 	diagGdiStill, diagDxStill, diagDxgiStill int
 	diagBlackSuppressed, diagSwitches        int
+	diagDxgiDisabled                         bool
 	frameRate, uptime                        string
 
 	// Diagnostics extras to debug connection failures.
@@ -415,6 +416,7 @@ func (p *controlPanel) formatDiagnostics(v panelView) string {
 	var b strings.Builder
 	b.WriteString("Screen capture\r\n")
 	b.WriteString(fmt.Sprintf("  Path:        %s\r\n", capture))
+	b.WriteString(fmt.Sprintf("  DXGI disabled: %v\r\n", v.diagDxgiDisabled))
 	b.WriteString(fmt.Sprintf("  GDI still:   %d frames\r\n", v.diagGdiStill))
 	b.WriteString(fmt.Sprintf("  D3D9 still:  %d frames\r\n", v.diagDxStill))
 	b.WriteString(fmt.Sprintf("  DXGI still:  %d frames\r\n", v.diagDxgiStill))

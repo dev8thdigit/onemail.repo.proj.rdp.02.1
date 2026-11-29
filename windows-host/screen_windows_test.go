@@ -275,6 +275,70 @@ func TestGrabTrackedSwitchesBackToGDIWhenItRecovers(t *testing.T) {
 	}
 }
 
+func TestGrabTrackedFallsBackToD3D9WhenDXGIDisabled(t *testing.T) {
+	oldGdiStill, oldCapturePath := gdiStill, capturePath
+	oldDisabled := dxgiDisabled.Load()
+	gdiStill, capturePath = 0, "gdi"
+	dxgiDisabled.Store(true)
+	defer func() {
+		gdiStill, capturePath = oldGdiStill, oldCapturePath
+		dxgiDisabled.Store(oldDisabled)
+	}()
+
+	gdi := make([]*image.RGBA, 1+gdiQuietFrames)
+	gdi[0] = newFrame(10, 10, 1)
+	dx := []*image.RGBA{newFrame(10, 10, 99)}
+	src := &fakeSource{gdiFrames: gdi, dxFrames: dx}
+
+	for i := 0; i < 1+gdiQuietFrames; i++ {
+		if _, _, _, _, err := grabTracked(src); err != nil {
+			t.Fatalf("frame %d: %v", i, err)
+		}
+	}
+	img, _, _, rects, err := grabTracked(src)
+	if err != nil {
+		t.Fatalf("d3d9 fallback grab: %v", err)
+	}
+	if captureMethod() != "d3d9" {
+		t.Fatalf("expected d3d9 when dxgi disabled, got %s", captureMethod())
+	}
+	if rects == nil || isBlack(img) {
+		t.Fatal("d3d9 fallback should return a changed non-black frame")
+	}
+}
+
+func TestGrabTrackedFallsBackToD3D9WhileDXGIProbing(t *testing.T) {
+	oldGdiStill, oldCapturePath := gdiStill, capturePath
+	oldProbing := dxgiProbing.Load()
+	gdiStill, capturePath = 0, "gdi"
+	dxgiProbing.Store(true)
+	defer func() {
+		gdiStill, capturePath = oldGdiStill, oldCapturePath
+		dxgiProbing.Store(oldProbing)
+	}()
+
+	gdi := make([]*image.RGBA, 1+gdiQuietFrames)
+	gdi[0] = newFrame(10, 10, 1)
+	dx := []*image.RGBA{newFrame(10, 10, 99)}
+	src := &fakeSource{gdiFrames: gdi, dxFrames: dx}
+
+	for i := 0; i < 1+gdiQuietFrames; i++ {
+		if _, _, _, _, err := grabTracked(src); err != nil {
+			t.Fatalf("frame %d: %v", i, err)
+		}
+	}
+	img, _, _, rects, err := grabTracked(src)
+	if err != nil {
+		t.Fatalf("d3d9 fallback grab: %v", err)
+	}
+	if captureMethod() != "d3d9" {
+		t.Fatalf("expected d3d9 while dxgi probe pending, got %s", captureMethod())
+	}
+	if rects == nil || isBlack(img) {
+		t.Fatal("d3d9 fallback should return a changed non-black frame")
+	}
+}
+
 func TestGrabTrackedSwitchesBackToGDIWhenDXGIRecovers(t *testing.T) {
 	oldGdiStill, oldCapturePath, oldDxgiStill := gdiStill, capturePath, dxgiStill
 	gdiStill, capturePath, dxgiStill = 0, "dxgi", 0

@@ -610,6 +610,7 @@ func runUnattended(configPath string, config unattendedConfig, announce, openWin
 			diagDxgiStill:       diagDxgiStill,
 			diagBlackSuppressed: diagBlackSuppressed,
 			diagSwitches:        diagPathSwitches,
+			diagDxgiDisabled:    dxgiDisabled.Load(),
 			frameRate:           fmt.Sprintf("%d frames produced", diagFramesProduced.Load()),
 			uptime:              uptime,
 			lastRelayError:      lastErrText,

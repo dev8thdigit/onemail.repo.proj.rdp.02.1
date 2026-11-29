@@ -122,9 +122,46 @@ func stream(ctx context.Context, r *relay) error {
 	defer screen.close()
 	defer screen.releaseDX()
 	defer screen.releaseDXGI()
-	gdiStill, dxStill, dxgiStill, capturePath = 0, 0, 0, "dxgi"
+	gdiStill, dxStill, dxgiStill, capturePath = 0, 0, 0, "gdi"
 	lastGoodFrame = nil
 	screen.limit(pace.prof.maxW, pace.prof.maxH)
+
+	// Start with the reliable GDI path so the first frame reaches the viewer
+	// immediately. In parallel, probe DXGI Desktop Duplication on a throw-away
+	// capturer. If the D3D11/DXGI init hangs on this PC (some drivers/WARP do),
+	// we disable DXGI for the process and fall back to GDI -> D3D9 instead of
+	// hanging the stream forever.
+	if !dxgiDisabled.Load() {
+		probe := newCapturer()
+		probe.limit(pace.prof.maxW, pace.prof.maxH)
+		dxgiProbing.Store(true)
+		var probeOnce sync.Once
+		probeDone := make(chan struct{})
+		go func() {
+			_, _, _, _, err := probe.grabDXGI()
+			if err != nil {
+				Debug("dxgi probe finished quickly: %v", err)
+			}
+			probeOnce.Do(func() {
+				dxgiProbing.Store(false)
+				close(probeDone)
+			})
+		}()
+		go func() {
+			select {
+			case <-probeDone:
+				return
+			case <-time.After(2 * time.Second):
+				probeOnce.Do(func() {
+					Warn("dxgi probe timed out; disabling dxgi capture for this process")
+					dxgiDisabled.Store(true)
+					dxgiProbing.Store(false)
+					close(probeDone)
+				})
+			}
+		}()
+	}
+
 	frame, w, h, rects, err := grabTracked(screen)
 	if err != nil {
 		Error("stream initial grab failed: %v", err)
@@ -496,6 +533,13 @@ var (
 
 	// diagFramesProduced counts frames sent to the relay since process start.
 	diagFramesProduced atomic.Int64
+
+	// dxgiDisabled is set when the DXGI init probe hangs, so we never block
+	// a live stream on a path that deadlocks on this machine.
+	dxgiDisabled atomic.Bool
+	// dxgiProbing is true while the one-time DXGI probe is still running.
+	// grabTracked avoids switching to DXGI while the probe is in flight.
+	dxgiProbing atomic.Bool
 )
 
 // captureSource abstracts the screen-capture paths so the switch-over logic in
@@ -569,10 +613,20 @@ func grabTracked(screen captureSource) (*image.RGBA, int, int, []image.Rectangle
 			gdiStill = 0
 		}
 		if gdiStill >= gdiQuietFrames {
-			Info("GDI quiet for %d frames, switching capture path to dxgi", gdiStill)
+			quiet := gdiStill
 			diagPathSwitches++
-			capturePath = "dxgi"
 			gdiStill = 0
+			switch {
+			case dxgiDisabled.Load():
+				Info("GDI quiet for %d frames, dxgi disabled, switching capture path to d3d9", quiet)
+				capturePath = "d3d9"
+			case dxgiProbing.Load():
+				Info("GDI quiet for %d frames, dxgi probe pending, switching capture path to d3d9", quiet)
+				capturePath = "d3d9"
+			default:
+				Info("GDI quiet for %d frames, switching capture path to dxgi", quiet)
+				capturePath = "dxgi"
+			}
 		}
 		diagGdiStill = gdiStill
 		return frame, w, h, rects, nil
