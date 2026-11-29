@@ -1,15 +1,11 @@
 {
-  "buildNumber": 8,
-  "exeVersion": "0.7.5",
-  "lastUpdated": "2026-11-29T09:36:52Z",
+  "buildNumber": 3,
+  "exeVersion": "0.8.0",
+  "lastUpdated": "2026-11-29T11:10:00Z",
   "changes": [
     {
-      "description": "Show build info and release date in admin and download pages",
-      "at": "2026-11-29T00:51:00Z"
-    },
-    {
-      "description": "D3D9 black-screen fallback and X-Msfwr-Capture telemetry",
-      "at": "2026-11-28T09:10:22Z"
+      "description": "Avoid DXGI init hang by starting on GDI and probing DXGI with timeout; fall back to D3D9 when DXGI deadlocks",
+      "at": "2026-11-29T11:10:00Z"
     }
   ]
 }
