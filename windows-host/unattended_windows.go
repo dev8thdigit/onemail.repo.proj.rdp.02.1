@@ -597,6 +597,7 @@ func runUnattended(configPath string, config unattendedConfig, announce, openWin
 			capture:             captureMethod(),
 			diagGdiStill:        diagGdiStill,
 			diagDxStill:         diagDxStill,
+			diagDxgiStill:       diagDxgiStill,
 			diagBlackSuppressed: diagBlackSuppressed,
 			diagSwitches:        diagPathSwitches,
 			frameRate:           fmt.Sprintf("%d frames produced", diagFramesProduced.Load()),

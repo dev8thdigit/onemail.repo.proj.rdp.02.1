@@ -49,9 +49,9 @@ type panelView struct {
 	// Tabs
 	logLines []string
 	capture  string
-	diagGdiStill, diagDxStill         int
-	diagBlackSuppressed, diagSwitches int
-	frameRate, uptime                 string
+	diagGdiStill, diagDxStill, diagDxgiStill int
+	diagBlackSuppressed, diagSwitches        int
+	frameRate, uptime                        string
 }
 
 // controlPanel is the Msfwr window: status, access code, controls, active
@@ -411,6 +411,7 @@ func (p *controlPanel) formatDiagnostics(v panelView) string {
 	b.WriteString(fmt.Sprintf("  Path:        %s\r\n", capture))
 	b.WriteString(fmt.Sprintf("  GDI still:   %d frames\r\n", v.diagGdiStill))
 	b.WriteString(fmt.Sprintf("  D3D9 still:  %d frames\r\n", v.diagDxStill))
+	b.WriteString(fmt.Sprintf("  DXGI still:  %d frames\r\n", v.diagDxgiStill))
 	b.WriteString(fmt.Sprintf("  Black suppressed: %d frames\r\n", v.diagBlackSuppressed))
 	b.WriteString(fmt.Sprintf("  Path switches:    %d\r\n", v.diagSwitches))
 	b.WriteString("\r\n")
