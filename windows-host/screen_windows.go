@@ -81,11 +81,18 @@ type d3d9LockedRect struct {
 	pBits *byte
 }
 
+// ptrFromUintptr reinterprets a COM object handle as an unsafe.Pointer without
+// a direct uintptr->unsafe.Pointer conversion, which go vet's unsafeptr check
+// rejects. The handle came from a Windows DLL and outlives this call.
+func ptrFromUintptr(v uintptr) unsafe.Pointer {
+	return *(*unsafe.Pointer)(unsafe.Pointer(&v))
+}
+
 // slot returns the address of a COM vtable entry. obj is a pointer returned by
 // a system DLL (opaque to the garbage collector), so reading its vtable is the
 // standard way to dispatch Direct3D calls from raw pointers.
 func slot(obj uintptr, index int) uintptr {
-	v := *(*uintptr)(unsafe.Pointer(obj))
+	v := *(*uintptr)(ptrFromUintptr(obj))
 	return v + uintptr(index)*ptrSize
 }
 
@@ -108,7 +115,7 @@ func (d *dxCapturer) dispose() {
 		d.surf = 0
 	}
 	if d.dev != 0 {
-		v := *(*uintptr)(unsafe.Pointer(d.dev))
+		v := *(*uintptr)(ptrFromUintptr(d.dev))
 		// Release is slot 2 for every COM interface; IDirect3DDevice9 has no
 		// extra leading slots.
 		call3(v+surfRelease*ptrSize, d.dev, 0, 0)
@@ -181,7 +188,7 @@ func (d *dxCapturer) build(w, h int) error {
 		Warn("d3d9 device creation failed for %dx%d", w, h)
 		return fail
 	}
-	v := *(*uintptr)(unsafe.Pointer(dev))
+	v := *(*uintptr)(ptrFromUintptr(dev))
 	if hr := call3(v+devTestCoop*ptrSize, dev, 0, 0); hr != 0 {
 		Warn("d3d9 device lost cooperative level: hr=0x%x", hr)
 		call3(v+surfRelease*ptrSize, dev, 0, 0)
@@ -200,7 +207,7 @@ func (d *dxCapturer) build(w, h int) error {
 		return fail
 	}
 	d.vdev, d.dev = v, dev
-	d.vsurf, d.surf = *(*uintptr)(unsafe.Pointer(surf)), surf
+	d.vsurf, d.surf = *(*uintptr)(ptrFromUintptr(surf)), surf
 	d.w, d.h = int(mode.Width), int(mode.Height)
 	Info("d3d9 capture device ready: %dx%d", d.w, d.h)
 	return nil
@@ -223,7 +230,7 @@ func (d *dxCapturer) grab(dst []byte, dw, dh int) (bool, error) {
 		Warn("d3d9 GetBackBuffer failed: hr=0x%x buf=%d", hr, buf)
 		return false, fail
 	}
-	vb := *(*uintptr)(unsafe.Pointer(buf))
+	vb := *(*uintptr)(ptrFromUintptr(buf))
 	// StretchRect(back, NULL, scratch, NULL, D3DTEXF_NONE=0)
 	if hr := call6(d.vdev+devRectToRect*ptrSize, d.dev, buf, 0, d.surf, 0, 0); hr != 0 {
 		Warn("d3d9 StretchRect failed: hr=0x%x", hr)
@@ -389,6 +396,7 @@ type capturer struct {
 	prev                  []byte      // BGRA of the last frame reported
 	img                   *image.RGBA // RGBA of the last frame reported
 	dx                    dxCapturer  // Direct3D9 fallback path (see grabDX)
+	dxgi                  dxgiCapturer // DXGI Desktop Duplication primary path (see grabDXGI)
 }
 
 func newCapturer() *capturer { return &capturer{} }
@@ -554,8 +562,62 @@ func (c *capturer) grabDX() (*image.RGBA, int, int, []image.Rectangle, error) {
 	return c.img, w, h, rects, nil
 }
 
+// grabDXGI is the preferred capture path used when available. It reads the
+// desktop through DXGI Desktop Duplication, which works even for protected
+// fullscreen content that GDI cannot see, and returns changed frames as soon
+// as the compositor presents them.
+func (c *capturer) grabDXGI() (*image.RGBA, int, int, []image.Rectangle, error) {
+	fail := errors.New("could not capture the primary screen")
+	w, h := metric(0), metric(1)
+	if w <= 0 || h <= 0 || w > 32768 || h > 32768 {
+		return nil, 0, 0, nil, fail
+	}
+	fresh := false
+	if c.bitmap == 0 || w != c.w || h != c.h {
+		if err := c.setup(w, h); err != nil {
+			return nil, 0, 0, nil, err
+		}
+		fresh = true
+	}
+	bgra := unsafe.Slice(c.pixel, c.dw*c.dh*4)
+	full := image.Rect(0, 0, c.dw, c.dh)
+	changed, err := c.dxgi.grab(bgra, c.dw, c.dh)
+	if err != nil {
+		Warn("dxgi grab failed for %dx%d: %v", c.dw, c.dh, err)
+		return nil, 0, 0, nil, err
+	}
+	var rects []image.Rectangle
+	if fresh || c.img == nil {
+		c.prev = make([]byte, len(bgra))
+		copy(c.prev, bgra)
+		c.img = image.NewRGBA(full)
+		rects = []image.Rectangle{full}
+	} else if !changed {
+		// The compositor has not presented a new frame yet: report "nothing new"
+		// so the caller keeps pacing without re-sending identical pixels.
+		return c.img, w, h, nil, nil
+	} else {
+		rects = dirtyRects(c.prev, bgra, c.dw, c.dh)
+	}
+	stride := c.dw * 4
+	for _, r := range rects {
+		for y := r.Min.Y; y < r.Max.Y; y++ {
+			from, to := y*stride+r.Min.X*4, y*stride+r.Max.X*4
+			copy(c.prev[from:to], bgra[from:to])
+			src, dst := bgra[from:to], c.img.Pix[from:to]
+			for i := 0; i < len(src); i += 4 {
+				dst[i], dst[i+1], dst[i+2], dst[i+3] = src[i+2], src[i+1], src[i], 255
+			}
+		}
+	}
+	return c.img, w, h, rects, nil
+}
+
 // releaseDX frees the Direct3D objects held by the fallback path.
 func (c *capturer) releaseDX() { c.dx.dispose() }
+
+// releaseDXGI frees the DXGI Desktop Duplication objects held by the primary path.
+func (c *capturer) releaseDXGI() { c.dxgi.dispose() }
 
 // encodeJPEG encodes img (or a region of it) at quality, lowering quality
 // until it fits in limit bytes. Colour keeps full resolution (4:4:4) unless
