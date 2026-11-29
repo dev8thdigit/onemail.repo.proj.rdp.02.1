@@ -2,6 +2,8 @@ package main
 
 import (
 	"errors"
+	"fmt"
+	"strings"
 	"syscall"
 	"unsafe"
 )
@@ -23,6 +25,10 @@ const (
 	hideButton      = 602 // window only: hide the window
 	saveRAButton    = 603 // save the RA ID typed in the window
 	validityList    = 604 // window only: how long a new URL stays valid
+
+	tabStatus      = 700 // show the status panel
+	tabLog         = 701 // show the live log panel
+	tabDiagnostics = 702 // show the technical diagnostics panel
 )
 
 const panelClass = "MsfwrPanel"
@@ -39,6 +45,13 @@ type panelView struct {
 	link                    *savedLink // the remote access URL, nil when none
 	linkText, linkNote      string
 	linkBusy                bool // a create or clear is running
+
+	// Tabs
+	logLines []string
+	capture  string
+	diagGdiStill, diagDxStill         int
+	diagBlackSuppressed, diagSwitches int
+	frameRate, uptime                 string
 }
 
 // controlPanel is the Msfwr window: status, access code, controls, active
@@ -48,14 +61,25 @@ type controlPanel struct {
 	window, tray uintptr
 	render       func() panelView
 
+	// Tab buttons across the top.
+	tabStatusBtn, tabLogBtn, tabDiagnosticsBtn uintptr
+	currentTab                                 int
+
+	// Status tab controls.
 	headline, detail, pc, relay, code      uintptr
 	ra, raText                             uintptr
 	active, count, history                 uintptr
 	initiate, stop                         uintptr
 	linkURL, linkPin, linkText, linkNote   uintptr
 	validity, newLink, copyLink, clearLink uintptr
+	statusControls                         []uintptr
 	lastHistory                            []string
 	raShown                                string
+
+	// Log and Diagnostics tab controls.
+	logPanel, diagPanel uintptr
+	lastLogLines        []string
+	lastDiagText        string
 }
 
 var (
@@ -70,7 +94,7 @@ var (
 // newControlPanel creates the window hidden. tray is the notification-area
 // window that runs the commands.
 func newControlPanel(instance, tray uintptr, render func() panelView) (*controlPanel, error) {
-	p := &controlPanel{tray: tray, render: render}
+	p := &controlPanel{tray: tray, render: render, currentTab: tabStatus}
 	panelError := errors.New("could not create the WINRSS.net window")
 	dpi := uintptr(96)
 	if proc := user.NewProc("GetDpiForSystem"); proc.Find() == nil {
@@ -92,6 +116,8 @@ func newControlPanel(instance, tray uintptr, render func() panelView) (*controlP
 			switch id := wParam & 0xffff; id {
 			case hideButton:
 				showWindow.Call(window, 0)
+			case tabStatus, tabLog, tabDiagnostics:
+				p.showTab(int(id))
 			case createLink:
 				postMessage.Call(p.tray, 0x0111, id, uintptr(p.hours()))
 			case initiateItem, stopItem, copyItem, copyLinkButton, clearLinkButton, saveRAButton, disableItem, exitItem:
@@ -117,7 +143,7 @@ func newControlPanel(instance, tray uintptr, render func() panelView) (*controlP
 	// window would minimize to the desktop corner; Close and Hide hide it, and
 	// the tray icon or the Start shortcut brings it back.
 	window, _, _ := createWindow.Call(0x80, uintptr(unsafe.Pointer(class.name)), uintptr(unsafe.Pointer(textPtr("WINRSS.net"))),
-		0x00ca0000, 0x80000000, 0x80000000, px(600), px(700), 0, 0, instance, 0)
+		0x00ca0000, 0x80000000, 0x80000000, px(600), px(740), 0, 0, instance, 0)
 	if window == 0 {
 		return nil, panelError
 	}
@@ -144,46 +170,79 @@ func newControlPanel(instance, tray uintptr, render func() panelView) (*controlP
 		comboList = 0x3 | 0x00200000 | tab // CBS_DROPDOWNLIST|WS_VSCROLL
 		editField = 0x00800080 | tab       // WS_BORDER|ES_AUTOHSCROLL
 	)
-	add("BUTTON", "Status", group, 12, 8, 560, 112, 0)
-	p.headline = add("STATIC", "", 0, 26, 30, 532, 20, 0)
-	p.detail = add("STATIC", "", 0, 26, 52, 532, 36, 0)
-	p.pc = add("STATIC", "", 0, 26, 92, 200, 20, 0)
-	p.relay = add("STATIC", "", 0, 230, 92, 328, 20, 0)
+	const (
+		// Multi-line read-only edit with vertical scrolling for the Log and Diagnostics tabs.
+		multiLineReadOnly = 0x00800000 | // WS_BORDER
+			0x00200000 | // WS_VSCROLL
+			0x00000800 | // ES_READONLY
+			0x00000004 | // ES_MULTILINE
+			0x00000040 | // ES_AUTOVSCROLL
+			0x00001000 // ES_WANTRETURN
+	)
 
-	add("BUTTON", "Access code and RA ID", group, 12, 126, 560, 92, 0)
-	p.code = add("EDIT", "", readOnly, 26, 150, 170, 26, 0)
-	add("BUTTON", "Copy access code", tab, 204, 148, 130, 30, copyItem)
-	add("STATIC", "RA ID:", 0, 346, 155, 40, 20, 0)
-	p.ra = add("EDIT", "", editField, 388, 150, 90, 26, 0)
-	add("BUTTON", "Save", tab, 484, 148, 74, 30, saveRAButton)
-	p.raText = add("STATIC", "", 0, 26, 186, 532, 20, 0)
+	// Tabs across the top.
+	p.tabStatusBtn = add("BUTTON", "Status", tab, 12, 8, 80, 26, tabStatus)
+	p.tabLogBtn = add("BUTTON", "Log", tab, 96, 8, 80, 26, tabLog)
+	p.tabDiagnosticsBtn = add("BUTTON", "Diagnostics", tab, 180, 8, 100, 26, tabDiagnostics)
 
-	add("BUTTON", "Controls", group, 12, 224, 560, 62, 0)
-	p.initiate = add("BUTTON", "Initiate: ask IT to connect", tab, 26, 246, 200, 30, initiateItem)
-	p.stop = add("BUTTON", "Stop current session", tab, 234, 246, 160, 30, stopItem)
+	// Status panel. All controls are collected in statusControls so the tab
+	// switcher can hide them in one pass.
+	addStatus := func(kind, text string, style, x, y, width, height, id uintptr) uintptr {
+		c := add(kind, text, style, x, y+40, width, height, id)
+		p.statusControls = append(p.statusControls, c)
+		return c
+	}
+	addStatusGroup := func(text string, x, y, width, height uintptr) {
+		p.statusControls = append(p.statusControls, add("BUTTON", text, group, x, y+40, width, height, 0))
+	}
 
-	add("BUTTON", "Remote access URL", group, 12, 292, 560, 134, 0)
-	p.linkURL = add("EDIT", "", readOnly, 26, 316, 416, 26, 0)
-	p.copyLink = add("BUTTON", "Copy URL", tab, 450, 314, 108, 30, copyLinkButton)
-	add("STATIC", "Access code:", 0, 26, 353, 76, 20, 0)
-	p.linkPin = add("EDIT", "", readOnly, 104, 348, 90, 26, 0)
-	add("STATIC", "Valid for:", 0, 206, 353, 56, 20, 0)
-	p.validity = add("COMBOBOX", "", comboList, 264, 348, 100, 240, validityList)
-	p.newLink = add("BUTTON", "Create URL", tab, 372, 346, 120, 30, createLink)
-	p.clearLink = add("BUTTON", "Clear", tab, 498, 346, 60, 30, clearLinkButton)
-	p.linkText = add("STATIC", "", 0, 26, 382, 532, 18, 0)
-	p.linkNote = add("STATIC", "", 0, 26, 402, 532, 18, 0)
+	addStatusGroup("Status", 12, 8, 560, 112)
+	p.headline = addStatus("STATIC", "", 0, 26, 30, 532, 20, 0)
+	p.detail = addStatus("STATIC", "", 0, 26, 52, 532, 36, 0)
+	p.pc = addStatus("STATIC", "", 0, 26, 92, 200, 20, 0)
+	p.relay = addStatus("STATIC", "", 0, 230, 92, 328, 20, 0)
 
-	add("BUTTON", "Connections", group, 12, 432, 560, 170, 0)
-	p.active = add("STATIC", "", 0, 26, 454, 532, 20, 0)
-	p.count = add("STATIC", "", 0, 26, 476, 532, 20, 0)
-	add("STATIC", "Recent sessions (since WINRSS.net started)", 0, 26, 500, 532, 18, 0)
-	p.history = add("LISTBOX", "", listBox, 26, 520, 532, 70, 0)
+	addStatusGroup("Access code and RA ID", 12, 126, 560, 92)
+	p.code = addStatus("EDIT", "", readOnly, 26, 150, 170, 26, 0)
+	p.statusControls = append(p.statusControls, add("BUTTON", "Copy access code", tab, 204, 188, 130, 30, copyItem))
+	addStatus("STATIC", "RA ID:", 0, 346, 155, 40, 20, 0)
+	p.ra = addStatus("EDIT", "", editField, 388, 150, 90, 26, 0)
+	p.statusControls = append(p.statusControls, add("BUTTON", "Save", tab, 484, 188, 74, 30, saveRAButton))
+	p.raText = addStatus("STATIC", "", 0, 26, 186, 532, 20, 0)
 
-	add("STATIC", versionText(), 0, 14, 622, 230, 20, 0)
-	add("BUTTON", "Turn off unattended…", tab, 250, 614, 150, 30, disableItem)
-	add("BUTTON", "Hide", tab, 408, 614, 76, 30, hideButton)
-	add("BUTTON", "Exit", tab, 492, 614, 80, 30, exitItem)
+	addStatusGroup("Controls", 12, 224, 560, 62)
+	p.initiate = addStatus("BUTTON", "Initiate: ask IT to connect", tab, 26, 246, 200, 30, initiateItem)
+	p.stop = addStatus("BUTTON", "Stop current session", tab, 234, 246, 160, 30, stopItem)
+
+	addStatusGroup("Remote access URL", 12, 292, 560, 134)
+	p.linkURL = addStatus("EDIT", "", readOnly, 26, 316, 416, 26, 0)
+	p.copyLink = addStatus("BUTTON", "Copy URL", tab, 450, 314, 108, 30, copyLinkButton)
+	addStatus("STATIC", "Access code:", 0, 26, 353, 76, 20, 0)
+	p.linkPin = addStatus("EDIT", "", readOnly, 104, 348, 90, 26, 0)
+	addStatus("STATIC", "Valid for:", 0, 206, 353, 56, 20, 0)
+	p.validity = addStatus("COMBOBOX", "", comboList, 264, 348, 100, 240, validityList)
+	p.newLink = addStatus("BUTTON", "Create URL", tab, 372, 346, 120, 30, createLink)
+	p.clearLink = addStatus("BUTTON", "Clear", tab, 498, 346, 60, 30, clearLinkButton)
+	p.linkText = addStatus("STATIC", "", 0, 26, 382, 532, 18, 0)
+	p.linkNote = addStatus("STATIC", "", 0, 26, 402, 532, 18, 0)
+
+	addStatusGroup("Connections", 12, 432, 560, 170)
+	p.active = addStatus("STATIC", "", 0, 26, 454, 532, 20, 0)
+	p.count = addStatus("STATIC", "", 0, 26, 476, 532, 20, 0)
+	addStatus("STATIC", "Recent sessions (since WINRSS.net started)", 0, 26, 500, 532, 18, 0)
+	p.history = addStatus("LISTBOX", "", listBox, 26, 520, 532, 70, 0)
+
+	p.statusControls = append(p.statusControls, add("STATIC", versionText(), 0, 14, 662, 230, 20, 0))
+	p.statusControls = append(p.statusControls, add("BUTTON", "Turn off unattended…", tab, 250, 654, 150, 30, disableItem))
+	p.statusControls = append(p.statusControls, add("BUTTON", "Hide", tab, 408, 654, 76, 30, hideButton))
+	p.statusControls = append(p.statusControls, add("BUTTON", "Exit", tab, 492, 654, 80, 30, exitItem))
+
+	// Log panel: a multi-line read-only edit that fills the body below the tabs.
+	p.logPanel = add("EDIT", "", multiLineReadOnly, 12, 40, 560, 620, 0)
+
+	// Diagnostics panel: a multi-line read-only edit that fills the body below the tabs.
+	p.diagPanel = add("EDIT", "", multiLineReadOnly, 12, 40, 560, 620, 0)
+
 	if failed {
 		destroyWindow.Call(window)
 		return nil, panelError
@@ -197,6 +256,7 @@ func newControlPanel(instance, tray uintptr, render func() panelView) (*controlP
 			sendWindow.Call(p.validity, cbSetCurSel, uintptr(i), 0)
 		}
 	}
+	p.showTab(tabStatus)
 	if timer, _, _ := setWindowTimer.Call(window, 1, 1000, 0); timer == 0 {
 		destroyWindow.Call(window)
 		return nil, panelError
@@ -224,56 +284,148 @@ func (p *controlPanel) visible() bool {
 	return v != 0
 }
 
+// showTab switches between Status, Log and Diagnostics. It updates the pressed
+// look of the tab buttons and shows/hides the corresponding child controls.
+func (p *controlPanel) showTab(tab int) {
+	if p == nil {
+		return
+	}
+	p.currentTab = tab
+	for _, c := range p.statusControls {
+		showWindow.Call(c, 0)
+	}
+	showWindow.Call(p.logPanel, 0)
+	showWindow.Call(p.diagPanel, 0)
+	switch tab {
+	case tabStatus:
+		for _, c := range p.statusControls {
+			showWindow.Call(c, 5)
+		}
+	case tabLog:
+		showWindow.Call(p.logPanel, 5)
+	case tabDiagnostics:
+		showWindow.Call(p.diagPanel, 5)
+	}
+	// Update button pressed state: a tab button is "pressed" when its tab is active.
+	const bsPushed = 0x0004 // BS_PUSHLIKE gives a checkbox-like toggle look; we use BM_SETCHECK instead.
+	for _, pair := range []struct {
+		btn uintptr
+		id  int
+	}{
+		{p.tabStatusBtn, tabStatus},
+		{p.tabLogBtn, tabLog},
+		{p.tabDiagnosticsBtn, tabDiagnostics},
+	} {
+		check := uintptr(0)
+		if tab == pair.id {
+			check = 1
+		}
+		// BM_SETCHECK = 0x00F1
+		sendWindow.Call(pair.btn, 0x00F1, check, 0)
+	}
+	p.update()
+}
+
 func (p *controlPanel) update() {
 	if p == nil {
 		return
 	}
 	v := p.render()
-	setText(p.headline, v.headline)
-	setText(p.detail, v.detail)
-	setText(p.pc, "This PC: "+v.pcName)
-	setText(p.relay, "Relay: "+v.relay)
-	if editText(p.code) != v.code {
-		setText(p.code, v.code)
+	if p.currentTab == tabStatus {
+		setText(p.headline, v.headline)
+		setText(p.detail, v.detail)
+		setText(p.pc, "This PC: "+v.pcName)
+		setText(p.relay, "Relay: "+v.relay)
+		if editText(p.code) != v.code {
+			setText(p.code, v.code)
+		}
+		// Fill the RA ID box when it changes, but never while the user types.
+		if v.ra != p.raShown {
+			setText(p.ra, v.ra)
+			p.raShown = v.ra
+		}
+		setText(p.raText, v.raText)
+		setText(p.active, v.active)
+		setText(p.count, v.count)
+		enable(p.initiate, v.state == "ready" || v.state == "calling")
+		if v.state == "calling" {
+			setText(p.initiate, "Initiate again: resend request")
+		} else {
+			setText(p.initiate, "Initiate: ask IT to connect")
+		}
+		enable(p.stop, v.state == "connected")
+		if !sameLines(v.history, p.lastHistory) {
+			fillList(p.history, v.history, "No sessions yet.")
+			p.lastHistory = v.history
+		}
+		url, pin := "", ""
+		if v.link != nil {
+			url, pin = v.link.shareURL(), v.link.Pin
+			setText(p.newLink, "Create new URL")
+		} else {
+			setText(p.newLink, "Create URL")
+		}
+		if editText(p.linkURL) != url {
+			setText(p.linkURL, url)
+		}
+		if editText(p.linkPin) != pin {
+			setText(p.linkPin, pin)
+		}
+		setText(p.linkText, v.linkText)
+		setText(p.linkNote, v.linkNote)
+		enable(p.newLink, !v.linkBusy && v.state != "connected")
+		enable(p.validity, !v.linkBusy)
+		enable(p.copyLink, !v.linkBusy && v.link != nil)
+		enable(p.clearLink, !v.linkBusy && v.link != nil)
 	}
-	// Fill the RA ID box when it changes, but never while the user types.
-	if v.ra != p.raShown {
-		setText(p.ra, v.ra)
-		p.raShown = v.ra
+	if p.currentTab == tabLog {
+		if !sameLines(v.logLines, p.lastLogLines) {
+			text := "No log entries yet."
+			if len(v.logLines) > 0 {
+				text = strings.Join(v.logLines, "\r\n")
+			}
+			setText(p.logPanel, text)
+			// Scroll to the bottom: EM_LINESCROLL wParam=0, lParam=large number.
+			sendWindow.Call(p.logPanel, 0x00B6, 0, 0x7FFFFFFF)
+			p.lastLogLines = v.logLines
+		}
 	}
-	setText(p.raText, v.raText)
-	setText(p.active, v.active)
-	setText(p.count, v.count)
-	enable(p.initiate, v.state == "ready" || v.state == "calling")
-	if v.state == "calling" {
-		setText(p.initiate, "Initiate again: resend request")
+	if p.currentTab == tabDiagnostics {
+		diag := p.formatDiagnostics(v)
+		if diag != p.lastDiagText {
+			setText(p.diagPanel, diag)
+			p.lastDiagText = diag
+		}
+	}
+}
+
+// formatDiagnostics builds the text for the Diagnostics tab from the current
+// panel view. It intentionally uses plain labels so support staff can read it.
+func (p *controlPanel) formatDiagnostics(v panelView) string {
+	capture := v.capture
+	if capture == "" {
+		capture = "not streaming"
+	}
+	var b strings.Builder
+	b.WriteString("Screen capture\r\n")
+	b.WriteString(fmt.Sprintf("  Path:        %s\r\n", capture))
+	b.WriteString(fmt.Sprintf("  GDI still:   %d frames\r\n", v.diagGdiStill))
+	b.WriteString(fmt.Sprintf("  D3D9 still:  %d frames\r\n", v.diagDxStill))
+	b.WriteString(fmt.Sprintf("  Black suppressed: %d frames\r\n", v.diagBlackSuppressed))
+	b.WriteString(fmt.Sprintf("  Path switches:    %d\r\n", v.diagSwitches))
+	b.WriteString("\r\n")
+	b.WriteString("Session\r\n")
+	b.WriteString(fmt.Sprintf("  State:       %s\r\n", v.state))
+	b.WriteString(fmt.Sprintf("  Frame rate:  %s\r\n", v.frameRate))
+	b.WriteString(fmt.Sprintf("  Uptime:      %s\r\n", v.uptime))
+	b.WriteString("\r\n")
+	b.WriteString("Log file\r\n")
+	if path := logPath(); path != "" {
+		b.WriteString(fmt.Sprintf("  %s\r\n", path))
 	} else {
-		setText(p.initiate, "Initiate: ask IT to connect")
+		b.WriteString("  (not opened yet)\r\n")
 	}
-	enable(p.stop, v.state == "connected")
-	if !sameLines(v.history, p.lastHistory) {
-		fillList(p.history, v.history, "No sessions yet.")
-		p.lastHistory = v.history
-	}
-	url, pin := "", ""
-	if v.link != nil {
-		url, pin = v.link.shareURL(), v.link.Pin
-		setText(p.newLink, "Create new URL")
-	} else {
-		setText(p.newLink, "Create URL")
-	}
-	if editText(p.linkURL) != url {
-		setText(p.linkURL, url)
-	}
-	if editText(p.linkPin) != pin {
-		setText(p.linkPin, pin)
-	}
-	setText(p.linkText, v.linkText)
-	setText(p.linkNote, v.linkNote)
-	enable(p.newLink, !v.linkBusy && v.state != "connected")
-	enable(p.validity, !v.linkBusy)
-	enable(p.copyLink, !v.linkBusy && v.link != nil)
-	enable(p.clearLink, !v.linkBusy && v.link != nil)
+	return b.String()
 }
 
 // hours is the validity chosen in the list, 24 hours unless changed.

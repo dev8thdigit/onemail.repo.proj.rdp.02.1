@@ -178,10 +178,12 @@ func (d *dxCapturer) build(w, h int) error {
 		dev = 0
 	}
 	if dev == 0 {
+		Warn("d3d9 device creation failed for %dx%d", w, h)
 		return fail
 	}
 	v := *(*uintptr)(unsafe.Pointer(dev))
 	if hr := call3(v+devTestCoop*ptrSize, dev, 0, 0); hr != 0 {
+		Warn("d3d9 device lost cooperative level: hr=0x%x", hr)
 		call3(v+surfRelease*ptrSize, dev, 0, 0)
 		return fail
 	}
@@ -200,6 +202,7 @@ func (d *dxCapturer) build(w, h int) error {
 	d.vdev, d.dev = v, dev
 	d.vsurf, d.surf = *(*uintptr)(unsafe.Pointer(surf)), surf
 	d.w, d.h = int(mode.Width), int(mode.Height)
+	Info("d3d9 capture device ready: %dx%d", d.w, d.h)
 	return nil
 }
 
@@ -217,11 +220,13 @@ func (d *dxCapturer) grab(dst []byte, dw, dh int) (bool, error) {
 	var buf uintptr
 	// GetBackBuffer(SWAPCHAIN_PRIMARY=0, 0, D3DBACKBUFFER_TYPE_MONO=0, &bb)
 	if hr := call6(slot(d.dev, devGetBackBuffer), d.dev, 0, 0, 0, uintptr(unsafe.Pointer(&buf)), 0); hr != 0 || buf == 0 {
+		Warn("d3d9 GetBackBuffer failed: hr=0x%x buf=%d", hr, buf)
 		return false, fail
 	}
 	vb := *(*uintptr)(unsafe.Pointer(buf))
 	// StretchRect(back, NULL, scratch, NULL, D3DTEXF_NONE=0)
 	if hr := call6(d.vdev+devRectToRect*ptrSize, d.dev, buf, 0, d.surf, 0, 0); hr != 0 {
+		Warn("d3d9 StretchRect failed: hr=0x%x", hr)
 		call3(vb+surfRelease*ptrSize, buf, 0, 0)
 		return false, fail
 	}
@@ -229,6 +234,7 @@ func (d *dxCapturer) grab(dst []byte, dw, dh int) (bool, error) {
 	var lr d3d9LockedRect
 	// LockRect(&lr, NULL, D3DLOCK_READONLY=0x200, 0)
 	if hr := call6(slot(d.surf, surfLock), d.surf, uintptr(unsafe.Pointer(&lr)), 0, 0x200, 0, 0); hr != 0 {
+		Warn("d3d9 LockRect failed: hr=0x%x", hr)
 		return false, fail
 	}
 	stride := int(lr.Pitch)
@@ -250,6 +256,7 @@ func (d *dxCapturer) grab(dst []byte, dw, dh int) (bool, error) {
 	}
 	call3(slot(d.surf, surfUnlock), d.surf, 0, 0)
 	if !changed {
+		Debug("d3d9 frame unchanged (stale echo)")
 		return false, nil
 	}
 	d.prev = append(d.prev[:0], dst...)
@@ -517,6 +524,7 @@ func (c *capturer) grabDX() (*image.RGBA, int, int, []image.Rectangle, error) {
 	full := image.Rect(0, 0, c.dw, c.dh)
 	changed, err := c.dx.grab(bgra, c.dw, c.dh)
 	if err != nil {
+		Warn("d3d9 grab failed for %dx%d: %v", c.dw, c.dh, err)
 		return nil, 0, 0, nil, err
 	}
 	var rects []image.Rectangle

@@ -17,6 +17,7 @@ type sessionUpdate struct {
 func run(parent context.Context, r *relay, lines <-chan string, updates chan<- sessionUpdate) error {
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
+	Info("support session starting: relay=%s", r.origin)
 	ctx, cancel := context.WithCancel(parent)
 	defer cancel()
 	go func() {
@@ -36,6 +37,7 @@ func run(parent context.Context, r *relay, lines <-chan string, updates chan<- s
 	}()
 	var invitation invite
 	if err := r.post(ctx, "invite", nil, &invitation); err != nil {
+		Error("support invite failed: %v", err)
 		return err
 	}
 	if !codeFormat.MatchString(invitation.Code) || !tokenFormat.MatchString(invitation.Token) {
@@ -84,8 +86,10 @@ func run(parent context.Context, r *relay, lines <-chan string, updates chan<- s
 				return err
 			}
 			if err := r.post(ctx, "approve", nil, nil); err != nil {
+				Error("support approve failed: %v", err)
 				return err
 			}
+			Info("support session approved, starting stream")
 			updates <- sessionUpdate{state: "live", text: "Live: screen sharing and remote control are active. Ctrl+2 or F12 stops the session."}
 			return stream(ctx, r)
 		case <-wait.C:
@@ -101,6 +105,7 @@ func run(parent context.Context, r *relay, lines <-chan string, updates chan<- s
 // lands. A dropped request is retried for a while instead of ending the
 // session.
 func stream(ctx context.Context, r *relay) error {
+	Info("stream starting")
 	ctx, cancel := context.WithCancel(ctx)
 	input := newControls()
 	var inputMu sync.Mutex
@@ -110,6 +115,7 @@ func stream(ctx context.Context, r *relay) error {
 		inputMu.Lock()
 		input.release()
 		inputMu.Unlock()
+		Info("stream stopped")
 	}()
 	pace := newPacer()
 	screen := newCapturer()
@@ -120,8 +126,10 @@ func stream(ctx context.Context, r *relay) error {
 	screen.limit(pace.prof.maxW, pace.prof.maxH)
 	frame, w, h, rects, err := screen.grab()
 	if err != nil {
+		Error("stream initial grab failed: %v", err)
 		return err
 	}
+	Info("stream first frame: %dx%d capture=%s", w, h, captureMethod())
 	apply := func(list []event) error {
 		inputMu.Lock()
 		defer inputMu.Unlock()
@@ -274,6 +282,7 @@ func stream(ctx context.Context, r *relay) error {
 			needKey = true
 		}
 		if reply.Quality != "" && pace.setProfile(reply.Quality) {
+			Info("viewer quality profile changed: %s (%dx%d)", reply.Quality, pace.prof.maxW, pace.prof.maxH)
 			screen.limit(pace.prof.maxW, pace.prof.maxH)
 			needKey = true
 		}
@@ -393,6 +402,7 @@ func stream(ctx context.Context, r *relay) error {
 					refine = true
 				}
 				needKey = false
+				diagFramesProduced.Add(1)
 			}
 			seq++
 			inFlight++
@@ -446,6 +456,7 @@ func stream(ctx context.Context, r *relay) error {
 		}
 		frame, _, _, rects, err = grabTracked(screen)
 		if err != nil {
+			Error("screen capture failed: %v", err)
 			return err
 		}
 	}
@@ -470,6 +481,14 @@ var (
 	dxPathOn      bool
 	lastFrames    []*image.RGBA // keep D3D scratch alive across grabs
 	lastGoodFrame *image.RGBA   // last non-black frame, used to suppress black flashes
+
+	// diag* are updated by grabTracked for the Diagnostics tab.
+	diagGdiStill, diagDxStill int
+	diagBlackSuppressed       int
+	diagPathSwitches          int
+
+	// diagFramesProduced counts frames sent to the relay since process start.
+	diagFramesProduced atomic.Int64
 )
 
 // captureSource abstracts the two screen-capture paths so the switch-over logic
@@ -520,6 +539,7 @@ func grabTracked(screen captureSource) (*image.RGBA, int, int, []image.Rectangle
 	}
 	suppressBlack := func(img *image.RGBA, rects []image.Rectangle) (*image.RGBA, []image.Rectangle) {
 		if img != nil && isBlackRGBA(img) && lastGoodFrame != nil {
+			diagBlackSuppressed++
 			return lastGoodFrame, nil
 		}
 		return img, rects
@@ -537,14 +557,21 @@ func grabTracked(screen captureSource) (*image.RGBA, int, int, []image.Rectangle
 			gdiStill = 0
 		}
 		if gdiStill >= gdiQuietFrames {
+			if !dxPathOn {
+				Info("GDI quiet for %d frames, switching capture path to d3d9", gdiStill)
+				diagPathSwitches++
+			}
 			dxPathOn = true // tried on the next grab; reset if it fails
 		}
+		diagGdiStill = gdiStill
 		return frame, w, h, rects, nil
 	}
 	frame, w, h, rects, err := screen.grabDX()
 	if err != nil {
 		// D3D unavailable: stay on the GDI path instead of ending the session.
+		Warn("d3d9 capture failed, falling back to gdi: %v", err)
 		dxPathOn, gdiStill, dxStill = false, 0, 0
+		diagDxStill = 0
 		frame, w, h, rects, err = screen.grab()
 		if err != nil {
 			return nil, 0, 0, nil, err

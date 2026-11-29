@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"sync"
 	"syscall"
@@ -572,22 +573,34 @@ func runUnattended(configPath string, config unattendedConfig, announce, openWin
 		if err != nil {
 			note = "The saved remote access URL could not be read: " + err.Error()
 		}
+		uptime := "not connected"
+		if start, ok := sessions.live(); ok {
+			uptime = formatDuration(now.Sub(start))
+		}
 		return panelView{
-			state:    state,
-			headline: stateLabel(state, connections),
-			detail:   detail,
-			code:     code,
-			pcName:   hostName,
-			relay:    config.Relay,
-			active:   sessions.activeText(now),
-			count:    "Connections since WINRSS.net started: " + twoDigits(connections),
-			history:  sessions.lines(now),
-			ra:       formatRA(raOf()),
-			raText:   raStatusText(raOf(), raStatus, raName),
-			link:     l,
-			linkText: linkSummary(l, now),
-			linkNote: note,
-			linkBusy: linkBusy,
+			state:               state,
+			headline:            stateLabel(state, connections),
+			detail:              detail,
+			code:                code,
+			pcName:              hostName,
+			relay:               config.Relay,
+			active:              sessions.activeText(now),
+			count:               "Connections since WINRSS.net started: " + twoDigits(connections),
+			history:             sessions.lines(now),
+			ra:                  formatRA(raOf()),
+			raText:              raStatusText(raOf(), raStatus, raName),
+			link:                l,
+			linkText:            linkSummary(l, now),
+			linkNote:            note,
+			linkBusy:            linkBusy,
+			logLines:            log.lines(),
+			capture:             captureMethod(),
+			diagGdiStill:        diagGdiStill,
+			diagDxStill:         diagDxStill,
+			diagBlackSuppressed: diagBlackSuppressed,
+			diagSwitches:        diagPathSwitches,
+			frameRate:           fmt.Sprintf("%d frames produced", diagFramesProduced.Load()),
+			uptime:              uptime,
 		}
 	})
 	if openWindow && panel != nil {

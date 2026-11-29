@@ -120,7 +120,11 @@ func (r *relay) tickSeq(ctx context.Context, body []byte, contentType string, ev
 		c.Timeout = 20 * time.Second
 		client = &c
 	}
-	return r.sendWith(ctx, "tick", body, contentType, extra, client, response)
+	err := r.sendWith(ctx, "tick", body, contentType, extra, client, response)
+	if err != nil {
+		Debug("tick send failed: %v", err)
+	}
+	return err
 }
 
 // errNoStream says the relay (or a proxy in front of it) cannot stream.
@@ -149,18 +153,23 @@ func (r *relay) eventStream(ctx context.Context, fn func(tick) error) error {
 	res, err := client.Do(req)
 	if err != nil {
 		if ctx.Err() != nil && !got && errors.Is(err, context.Canceled) {
+			Debug("event stream cannot be established (buffering proxy or timeout)")
 			return errNoStream
 		}
+		Debug("event stream request failed: %v", err)
 		return err
 	}
 	defer res.Body.Close()
 	if res.StatusCode < 200 || res.StatusCode >= 300 {
+		Debug("event stream rejected: HTTP %d", res.StatusCode)
 		return &statusError{status: res.StatusCode, text: fmt.Sprintf("relay rejected events (HTTP %d)", res.StatusCode)}
 	}
 	if res.Header.Get("X-Msfwr-Stream") != "1" {
 		io.Copy(io.Discard, io.LimitReader(res.Body, 1<<20))
+		Debug("event stream response is not streaming (no X-Msfwr-Stream header)")
 		return errNoStream
 	}
+	Debug("event stream established")
 	lines := bufio.NewReaderSize(res.Body, 64*1024)
 	for {
 		line, err := lines.ReadSlice('\n')
