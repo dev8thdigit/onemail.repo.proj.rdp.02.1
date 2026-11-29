@@ -1,7 +1,7 @@
 {
-  "buildNumber": 4,
+  "buildNumber": 5,
   "exeVersion": "0.8.0",
-  "lastUpdated": "2026-11-29T11:12:09Z",
+  "lastUpdated": "2026-11-29T14:51:58Z",
   "changes": [
     {
       "description": "Avoid DXGI init hang by starting on GDI and probing DXGI with timeout; fall back to D3D9 when DXGI deadlocks",
